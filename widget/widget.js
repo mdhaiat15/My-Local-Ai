@@ -1,7 +1,8 @@
 (function () {
   const scriptEl = document.currentScript;
   const apiBase = (scriptEl && scriptEl.dataset.apiBase) || new URL(scriptEl.src).origin;
-  const apiKey = (scriptEl && scriptEl.dataset.apiKey) || "demo-key-123";
+  const chatUrl = (scriptEl && scriptEl.dataset.chatUrl) || `${apiBase}/v1/chat`;
+  const apiKey = (scriptEl && scriptEl.dataset.apiKey) || (scriptEl && scriptEl.dataset.chatUrl ? "" : "demo-key-123");
   const title = (scriptEl && scriptEl.dataset.title) || "My AI Assistant";
   const subtitle = (scriptEl && scriptEl.dataset.subtitle) || "Smart Data & Knowledge Copilot";
   const accent = (scriptEl && scriptEl.dataset.accent) || "#4f46e5";
@@ -721,16 +722,15 @@
     );
 
     try {
-      const res = await fetch(`${apiBase}/v1/chat`, {
+      const reqHeaders = { "Content-Type": "application/json" };
+      if (apiKey) reqHeaders["X-API-Key"] = apiKey;
+      const res = await fetch(chatUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-API-Key": apiKey,
-        },
+        headers: reqHeaders,
         body: JSON.stringify({ messages: history.slice(-10) }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Gagal memanggil server AI");
+      if (!res.ok) throw new Error(data.detail || data.message || "Gagal memanggil server AI");
 
       typingBubble.innerHTML = formatReplyHtml(data.reply);
       attachCopyButton(meta, data.reply);
