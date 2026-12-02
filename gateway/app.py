@@ -1,0 +1,848 @@
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import time
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import Literal
+
+import httpx
+import pymysql
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pymysql.cursors import DictCursor
+
+from gateway.rag import (
+    chunk_text,
+    extract_text_from_bytes,
+    get_embedding,
+    search_relevant_chunks,
+    verify_document_with_ai,
+)
+from gateway.sql_agent import answer_with_sql_agent
+from gateway.templates_kb import build_sample_docx, build_sample_pdf
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+WIDGET_DIR = BASE_DIR / "widget"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    llm_base_url: str = "http://127.0.0.1:11434/v1"
+    llm_model: str = "qwen2.5:7b"
+    embed_model: str = "nomic-embed-text"
+    llm_api_key: str = "ollama"
+    admin_key: str = "change-me-admin-secret"
+    gateway_port: int = 8000
+    enforce_token_limit: bool = False
+
+    mysql_host: str = "127.0.0.1"
+    mysql_port: int = 3306
+    mysql_user: str = "myai"
+    mysql_password: str = "myai_secret"
+    mysql_database: str = "my_ai"
+
+
+settings = Settings()
+
+
+@contextmanager
+def get_db():
+    conn = pymysql.connect(
+        host=settings.mysql_host,
+        port=settings.mysql_port,
+        user=settings.mysql_user,
+        password=settings.mysql_password,
+        database=settings.mysql_database,
+        charset="utf8mb4",
+        cursorclass=DictCursor,
+        autocommit=False,
+    )
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS projects (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(100) NOT NULL,
+                    api_key VARCHAR(128) NOT NULL UNIQUE,
+                    system_prompt TEXT NOT NULL,
+                    db_dsn VARCHAR(512) NULL,
+                    monthly_token_limit BIGINT NOT NULL DEFAULT 500000,
+                    is_active TINYINT(1) NOT NULL DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+            cur.execute("SHOW COLUMNS FROM projects LIKE 'db_dsn'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE projects ADD COLUMN db_dsn VARCHAR(512) NULL AFTER system_prompt")
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS usage_logs (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    project_id INT NOT NULL,
+                    model VARCHAR(128) NOT NULL,
+                    prompt_tokens INT NOT NULL DEFAULT 0,
+                    completion_tokens INT NOT NULL DEFAULT 0,
+                    total_tokens INT NOT NULL DEFAULT 0,
+                    latency_ms INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_usage_project_created (project_id, created_at),
+                    CONSTRAINT fk_usage_project
+                        FOREIGN KEY (project_id) REFERENCES projects(id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS knowledge_chunks (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    project_id INT NOT NULL,
+                    source_name VARCHAR(255) NOT NULL,
+                    content TEXT NOT NULL,
+                    embedding_json LONGTEXT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_kc_project (project_id),
+                    CONSTRAINT fk_kc_project
+                        FOREIGN KEY (project_id) REFERENCES projects(id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+            cur.execute("SHOW COLUMNS FROM knowledge_chunks LIKE 'embedding_json'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE knowledge_chunks ADD COLUMN embedding_json LONGTEXT NULL AFTER content")
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS learned_queries (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    project_id INT NOT NULL,
+                    question VARCHAR(500) NOT NULL,
+                    sql_query TEXT NOT NULL,
+                    hit_count INT NOT NULL DEFAULT 1,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    INDEX idx_lq_project (project_id),
+                    CONSTRAINT fk_lq_project
+                        FOREIGN KEY (project_id) REFERENCES projects(id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+            cur.execute(
+                "SELECT id FROM projects WHERE api_key = %s", ("demo-key-123",)
+            )
+            if not cur.fetchone():
+                cur.execute(
+                    """
+                    INSERT INTO projects (name, api_key, system_prompt, monthly_token_limit)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (
+                        "Demo Project",
+                        "demo-key-123",
+                        (
+                            "Kamu adalah asisten AI customer service yang ramah, ringkas, "
+                            "dan membantu dalam Bahasa Indonesia."
+                        ),
+                        500000,
+                    ),
+                )
+        conn.commit()
+
+
+@asynccontextmanager
+async def lifespan(fastapi_app: FastAPI):
+    init_db()
+    fastapi_app.state.http_client = httpx.AsyncClient(
+        timeout=120.0,
+        limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
+    )
+    try:
+        yield
+    finally:
+        await fastapi_app.state.http_client.aclose()
+
+
+_GREETING_RE = re.compile(
+    r"^(?:halo|hai|hi|hello|hey|pagi|siang|sore|malam|"
+    r"selamat\s+(?:pagi|siang|sore|malam)|tes|test|ping)[!.,?\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _extract_user_message_for_fast_path(raw_text: str) -> str:
+    text = raw_text.strip()
+    if text.startswith("Pesan User:"):
+        text = text[len("Pesan User:") :].strip()
+        if "\n\nKonteks Halaman Aktif:" in text:
+            text = text.split("\n\nKonteks Halaman Aktif:", 1)[0].strip()
+    return text
+
+
+def _fast_greeting_reply(raw_text: str) -> str | None:
+    cleaned = _extract_user_message_for_fast_path(raw_text)
+    if _GREETING_RE.match(cleaned):
+        return "Halo! Ada yang bisa saya bantu hari ini?"
+    return None
+
+
+app = FastAPI(title="My AI Chatbot Gateway", version="0.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage] = Field(..., min_length=1, max_length=30)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    system_prompt: str = Field(..., min_length=5, max_length=4000)
+    db_dsn: str | None = Field(default=None, max_length=512)
+    monthly_token_limit: int = Field(default=500000, ge=1000)
+
+
+class UpdateProjectRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    system_prompt: str | None = Field(default=None, min_length=5, max_length=4000)
+    db_dsn: str | None = Field(default=None, max_length=512)
+    monthly_token_limit: int | None = Field(default=None, ge=1000)
+    is_active: int | None = Field(default=None, ge=0, le=1)
+
+
+def _mask_dsn(dsn: str | None) -> str | None:
+    if not dsn:
+        return None
+    return re.sub(r":([^:@/]+)@", ":****@", dsn)
+
+
+def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
+    if not x_admin_key or not secrets.compare_digest(x_admin_key, settings.admin_key):
+        raise HTTPException(status_code=401, detail="Invalid admin key")
+
+
+def get_project_by_key(x_api_key: str | None = Header(default=None)) -> dict:
+    if not x_api_key:
+        raise HTTPException(status_code=401, detail="Missing X-API-Key header")
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM projects WHERE api_key = %s AND is_active = 1",
+                (x_api_key,),
+            )
+            project = cur.fetchone()
+    if not project:
+        raise HTTPException(status_code=401, detail="Invalid or inactive project API key")
+    return project
+
+
+@app.get("/health")
+def health() -> dict:
+    return {
+        "status": "ok",
+        "db": "mysql",
+        "llm_base_url": settings.llm_base_url,
+        "llm_model": settings.llm_model,
+    }
+
+
+@app.post("/v1/chat")
+async def chat(
+    payload: ChatRequest,
+    project: dict = Depends(get_project_by_key),
+) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COALESCE(SUM(total_tokens), 0) AS used
+                FROM usage_logs
+                WHERE project_id = %s
+                  AND created_at >= DATE_FORMAT(NOW(), '%%Y-%%m-01')
+                  AND created_at < DATE_FORMAT(NOW() + INTERVAL 1 MONTH, '%%Y-%%m-01')
+                """,
+                (project["id"],),
+            )
+            row = cur.fetchone()
+    used_tokens = int(row["used"]) if row else 0
+    if settings.enforce_token_limit and used_tokens >= project["monthly_token_limit"]:
+        raise HTTPException(status_code=429, detail="Monthly token quota exceeded")
+
+    if len(payload.messages) == 1 and payload.messages[0].role == "user":
+        fast_reply = _fast_greeting_reply(payload.messages[0].content)
+        if fast_reply is not None:
+            return {
+                "project": project["name"],
+                "model": settings.llm_model,
+                "reply": fast_reply,
+                "latency_ms": 1,
+                "usage": {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "monthly_used": used_tokens,
+                    "monthly_limit": project["monthly_token_limit"],
+                },
+            }
+
+    messages = [{"role": m.role, "content": m.content} for m in payload.messages]
+    last_user_msg = messages[-1]["content"] if messages else ""
+    with get_db() as conn:
+        rag_chunks = await search_relevant_chunks(
+            app.state.http_client,
+            settings.llm_base_url,
+            conn,
+            project["id"],
+            last_user_msg,
+            top_k=3,
+            embed_model=settings.embed_model,
+        )
+
+    effective_prompt = project["system_prompt"]
+    if rag_chunks:
+        rag_context = "\n\n".join(f"[{i+1}] {c}" for i, c in enumerate(rag_chunks))
+        effective_prompt = (
+            f"{effective_prompt}\n\n"
+            "Referensi Knowledge Base Klien (gunakan jika relevan untuk menjawab):\n"
+            f"{rag_context}"
+        )
+
+    endpoint = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
+
+    started = time.perf_counter()
+    if project.get("db_dsn"):
+        try:
+            with get_db() as lq_conn:
+                reply, prompt_tokens, completion_tokens, _ = await answer_with_sql_agent(
+                    http_client=app.state.http_client,
+                    llm_base_url=settings.llm_base_url,
+                    llm_api_key=settings.llm_api_key,
+                    llm_model=settings.llm_model,
+                    system_prompt=effective_prompt,
+                    messages=messages,
+                    db_dsn=project["db_dsn"],
+                    temperature=payload.temperature,
+                    db_conn=lq_conn,
+                    project_id=project["id"],
+                )
+            total_tokens = prompt_tokens + completion_tokens
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"LLM backend error: {exc}") from exc
+    else:
+        body: dict = {
+            "model": settings.llm_model,
+            "messages": [{"role": "system", "content": effective_prompt}] + messages,
+            "temperature": payload.temperature,
+            "stream": False,
+        }
+        if "qwen3" in settings.llm_model.lower() and "qwen3.5" not in settings.llm_model.lower():
+            body["reasoning_effort"] = "none"
+        try:
+            resp = await app.state.http_client.post(endpoint, json=body, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"LLM backend error: {exc}") from exc
+
+        reply = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        usage = data.get("usage") or {}
+        prompt_tokens = int(usage.get("prompt_tokens", 0))
+        completion_tokens = int(usage.get("completion_tokens", 0))
+        total_tokens = int(usage.get("total_tokens", prompt_tokens + completion_tokens))
+
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO usage_logs
+                    (project_id, model, prompt_tokens, completion_tokens, total_tokens, latency_ms)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    project["id"],
+                    settings.llm_model,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    latency_ms,
+                ),
+            )
+        conn.commit()
+
+    return {
+        "project": project["name"],
+        "model": settings.llm_model,
+        "reply": reply,
+        "latency_ms": latency_ms,
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+            "monthly_used": used_tokens + total_tokens,
+            "monthly_limit": project["monthly_token_limit"],
+        },
+    }
+
+
+@app.get("/admin/projects", dependencies=[Depends(require_admin)])
+def list_projects() -> list[dict]:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, name, api_key, system_prompt, db_dsn, monthly_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
+            )
+            rows = cur.fetchall()
+    result = []
+    for r in rows:
+        item = dict(r)
+        item["db_dsn"] = _mask_dsn(item.get("db_dsn"))
+        result.append(item)
+    return result
+
+
+@app.post("/admin/projects/{project_id}/rotate-key", dependencies=[Depends(require_admin)])
+def rotate_project_key(project_id: int) -> dict:
+    new_key = f"proj_{secrets.token_urlsafe(24)}"
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE projects SET api_key = %s WHERE id = %s",
+                (new_key, project_id),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Project not found")
+        conn.commit()
+    return {"id": project_id, "api_key": new_key}
+
+
+@app.patch("/admin/projects/{project_id}", dependencies=[Depends(require_admin)])
+def update_project(project_id: int, payload: UpdateProjectRequest) -> dict:
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    set_clause = ", ".join(f"{col} = %s" for col in updates)
+    values = list(updates.values()) + [project_id]
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"UPDATE projects SET {set_clause} WHERE id = %s", values)
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Project not found")
+        conn.commit()
+    return {"status": "updated", "id": project_id}
+
+
+@app.delete("/admin/projects/{project_id}", dependencies=[Depends(require_admin)])
+def delete_project(project_id: int) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM learned_queries WHERE project_id = %s", (project_id,))
+            cur.execute("DELETE FROM knowledge_chunks WHERE project_id = %s", (project_id,))
+            cur.execute("DELETE FROM usage_logs WHERE project_id = %s", (project_id,))
+            cur.execute("DELETE FROM projects WHERE id = %s", (project_id,))
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Project not found")
+        conn.commit()
+    return {"status": "deleted", "id": project_id}
+
+
+@app.get("/admin/projects/{project_id}/knowledge", dependencies=[Depends(require_admin)])
+def list_project_knowledge(project_id: int) -> list[dict]:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT source_name, COUNT(*) AS chunk_count, MAX(created_at) AS uploaded_at
+                FROM knowledge_chunks
+                WHERE project_id = %s
+                GROUP BY source_name
+                ORDER BY uploaded_at DESC
+                """,
+                (project_id,),
+            )
+            rows = cur.fetchall()
+    return list(rows)
+
+
+@app.post("/admin/projects/{project_id}/knowledge", dependencies=[Depends(require_admin)])
+async def upload_project_knowledge(project_id: int, file: UploadFile = File(...)) -> dict:
+    raw = await file.read()
+    filename = Path(file.filename or "document.txt").name
+    try:
+        text = extract_text_from_bytes(filename, raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    chunks = chunk_text(text)
+    if not chunks:
+        raise HTTPException(status_code=400, detail="Dokumen kosong atau teks tidak dapat diekstrak.")
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, name FROM projects WHERE id = %s", (project_id,))
+            proj = cur.fetchone()
+            if not proj:
+                raise HTTPException(status_code=404, detail="Project not found")
+
+    verification = await verify_document_with_ai(
+        http_client=app.state.http_client,
+        llm_base_url=settings.llm_base_url,
+        llm_api_key=settings.llm_api_key,
+        llm_model=settings.llm_model,
+        project_name=proj["name"],
+        filename=filename,
+        text=text,
+    )
+    if verification["verdict"] == "ditolak":
+        raise HTTPException(status_code=400, detail=verification["summary"])
+
+    embeddings: list[str | None] = []
+    for c in chunks:
+        emb = await get_embedding(app.state.http_client, settings.llm_base_url, c, settings.embed_model)
+        embeddings.append(json.dumps(emb) if emb else None)
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM knowledge_chunks WHERE project_id = %s AND source_name = %s",
+                (project_id, filename),
+            )
+            cur.executemany(
+                "INSERT INTO knowledge_chunks (project_id, source_name, content, embedding_json) VALUES (%s, %s, %s, %s)",
+                [(project_id, filename, c, e) for c, e in zip(chunks, embeddings)],
+            )
+        conn.commit()
+
+    return {
+        "status": "indexed",
+        "project_id": project_id,
+        "source_name": filename,
+        "chunks": len(chunks),
+        "verification": verification,
+    }
+
+
+@app.delete("/admin/projects/{project_id}/knowledge", dependencies=[Depends(require_admin)])
+def delete_project_knowledge(project_id: int, source_name: str = Query(...)) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM knowledge_chunks WHERE project_id = %s AND source_name = %s",
+                (project_id, source_name),
+            )
+        conn.commit()
+    return {"status": "deleted", "source_name": source_name}
+
+
+@app.get("/admin/knowledge-template/{fmt}", dependencies=[Depends(require_admin)])
+def download_knowledge_template(fmt: str) -> Response:
+    fmt_low = fmt.lower().strip()
+    if fmt_low == "docx":
+        data = build_sample_docx()
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": 'attachment; filename="contoh-knowledge-tiketkita-travel.docx"'},
+        )
+    if fmt_low == "pdf":
+        data = build_sample_pdf()
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="contoh-knowledge-tokolaris-onlineshop.pdf"'},
+        )
+    raise HTTPException(status_code=400, detail="Format template hanya mendukung docx atau pdf")
+
+
+@app.post("/admin/projects", dependencies=[Depends(require_admin)])
+def create_project(payload: CreateProjectRequest) -> dict:
+    api_key = f"proj_{secrets.token_urlsafe(24)}"
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO projects (name, api_key, system_prompt, db_dsn, monthly_token_limit)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                (
+                    payload.name,
+                    api_key,
+                    payload.system_prompt,
+                    payload.db_dsn,
+                    payload.monthly_token_limit,
+                ),
+            )
+            project_id = cur.lastrowid
+        conn.commit()
+    return {
+        "id": project_id,
+        "name": payload.name,
+        "api_key": api_key,
+        "monthly_token_limit": payload.monthly_token_limit,
+    }
+
+
+@app.get("/admin/usage", dependencies=[Depends(require_admin)])
+def usage_summary() -> list[dict]:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    p.id,
+                    p.name,
+                    p.monthly_token_limit,
+                    COUNT(u.id) AS total_requests,
+                    COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
+                    COALESCE(ROUND(AVG(u.latency_ms)), 0) AS avg_latency_ms
+                FROM projects p
+                LEFT JOIN usage_logs u ON u.project_id = p.id
+                GROUP BY p.id, p.name, p.monthly_token_limit
+                ORDER BY total_tokens DESC
+                """
+            )
+            rows = cur.fetchall()
+    return list(rows)
+
+
+@app.get("/widget.js")
+def serve_widget() -> FileResponse:
+    return FileResponse(WIDGET_DIR / "widget.js", media_type="application/javascript")
+
+
+@app.get("/")
+def serve_demo() -> FileResponse:
+    return FileResponse(WIDGET_DIR / "demo.html", media_type="text/html")
+
+
+@app.get("/admin")
+def serve_admin() -> FileResponse:
+    return FileResponse(Path(__file__).resolve().parent / "admin.html", media_type="text/html")
+
+
+def _lowercase_schema_types(schema):
+    if isinstance(schema, dict):
+        out = {}
+        for k, v in schema.items():
+            if k == "type" and isinstance(v, str):
+                out[k] = v.lower()
+            else:
+                out[k] = _lowercase_schema_types(v)
+        return out
+    if isinstance(schema, list):
+        return [_lowercase_schema_types(item) for item in schema]
+    return schema
+
+
+def _gemini_to_openai_messages(body: dict) -> list[dict]:
+    messages: list[dict] = []
+    sys_parts = (body.get("system_instruction") or {}).get("parts") or []
+    sys_text = "\n".join(p.get("text", "") for p in sys_parts if isinstance(p, dict) and p.get("text"))
+    if sys_text:
+        messages.append({"role": "system", "content": sys_text})
+
+    for item in body.get("contents") or []:
+        role = item.get("role", "user")
+        parts = item.get("parts") or []
+        oai_role = "assistant" if role == "model" else "user"
+
+        tool_calls = []
+        text_chunks = []
+        tool_responses = []
+
+        for idx, part in enumerate(parts):
+            if not isinstance(part, dict):
+                continue
+            if "text" in part:
+                text_chunks.append(str(part["text"]))
+            elif "functionCall" in part:
+                fc = part["functionCall"]
+                tool_calls.append(
+                    {
+                        "id": f"call_{idx}",
+                        "type": "function",
+                        "function": {
+                            "name": fc.get("name", ""),
+                            "arguments": json.dumps(fc.get("args") or {}),
+                        },
+                    }
+                )
+            elif "functionResponse" in part:
+                fr = part["functionResponse"]
+                tool_responses.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": "call_0",
+                        "content": json.dumps(fr.get("response") or {}),
+                    }
+                )
+
+        if tool_responses:
+            messages.extend(tool_responses)
+        elif tool_calls:
+            messages.append({"role": "assistant", "content": "\n".join(text_chunks) or None, "tool_calls": tool_calls})
+        elif text_chunks:
+            messages.append({"role": oai_role, "content": "\n".join(text_chunks)})
+
+    return messages
+
+
+def _gemini_to_openai_tools(body: dict) -> list[dict]:
+    tools: list[dict] = []
+    for tool_group in body.get("tools") or []:
+        for fn in tool_group.get("function_declarations") or []:
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": fn.get("name", ""),
+                        "description": fn.get("description", ""),
+                        "parameters": _lowercase_schema_types(
+                            fn.get("parameters") or {"type": "object", "properties": {}}
+                        ),
+                    },
+                }
+            )
+    return tools
+
+
+@app.post("/v1beta/models/{model_and_action:path}")
+async def gemini_generate_content_proxy(
+    model_and_action: str,
+    request: Request,
+    key: str | None = Query(default=None),
+    x_api_key: str | None = Header(default=None),
+) -> dict:
+    """Gemini-compatible generateContent endpoint backed by local/company OpenAI-compatible LLM."""
+    api_key = x_api_key or key
+    if not api_key:
+        raise HTTPException(status_code=401, detail="Missing API key")
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM projects WHERE api_key = %s AND is_active = 1",
+                (api_key,),
+            )
+            project = cur.fetchone()
+    if not project:
+        raise HTTPException(status_code=401, detail="Invalid or inactive API key")
+
+    body = await request.json()
+    messages = _gemini_to_openai_messages(body)
+
+    user_msgs = [m for m in messages if m.get("role") == "user"]
+    if len(user_msgs) == 1 and len([m for m in messages if m.get("role") == "assistant"]) == 0:
+        fast_reply = _fast_greeting_reply(user_msgs[0].get("content") or "")
+        if fast_reply is not None:
+            return {
+                "candidates": [{"content": {"role": "model", "parts": [{"text": fast_reply}]}}],
+                "usageMetadata": {
+                    "promptTokenCount": 0,
+                    "candidatesTokenCount": 0,
+                    "totalTokenCount": 0,
+                },
+            }
+
+    tools = _gemini_to_openai_tools(body)
+    gen_cfg = body.get("generationConfig") or {}
+
+    oai_payload: dict = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "temperature": float(gen_cfg.get("temperature", 0.2)),
+        "max_tokens": int(gen_cfg.get("maxOutputTokens", 2048)),
+        "stream": False,
+    }
+    if "qwen3" in settings.llm_model.lower() and "qwen3.5" not in settings.llm_model.lower():
+        oai_payload["reasoning_effort"] = "none"
+    if tools:
+        oai_payload["tools"] = tools
+        oai_payload["tool_choice"] = "auto"
+
+    endpoint = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
+
+    started = time.perf_counter()
+    try:
+        resp = await app.state.http_client.post(endpoint, json=oai_payload, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"LLM backend error: {exc}") from exc
+
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    usage = data.get("usage") or {}
+    prompt_tokens = int(usage.get("prompt_tokens", 0))
+    completion_tokens = int(usage.get("completion_tokens", 0))
+    total_tokens = int(usage.get("total_tokens", prompt_tokens + completion_tokens))
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO usage_logs
+                    (project_id, model, prompt_tokens, completion_tokens, total_tokens, latency_ms)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    project["id"],
+                    settings.llm_model,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    latency_ms,
+                ),
+            )
+        conn.commit()
+
+    msg = (data.get("choices") or [{}])[0].get("message") or {}
+    parts: list[dict] = []
+    if msg.get("tool_calls"):
+        for tc in msg["tool_calls"]:
+            fn = tc.get("function") or {}
+            raw_args = fn.get("arguments") or "{}"
+            try:
+                parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            except Exception:
+                parsed_args = {}
+            parts.append({"functionCall": {"name": fn.get("name", ""), "args": parsed_args}})
+    elif msg.get("content"):
+        parts.append({"text": msg["content"]})
+
+    return {
+        "candidates": [{"content": {"role": "model", "parts": parts}}],
+        "usageMetadata": {
+            "promptTokenCount": prompt_tokens,
+            "candidatesTokenCount": completion_tokens,
+            "totalTokenCount": total_tokens,
+        },
+    }

@@ -1,0 +1,504 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+import httpx
+import psycopg
+from psycopg.rows import dict_row
+
+_SCHEMA_CACHE: dict[str, tuple[float, tuple[dict[str, list[str]], list[str]]]] = {}
+_SCHEMA_TTL_SECONDS = 300.0
+
+_FORBIDDEN_SQL_RE = re.compile(
+    r"\b(insert|update|delete|drop|alter|truncate|grant|revoke|create|copy|execute|call|do|pg_sleep|pg_read_file)\b",
+    re.IGNORECASE,
+)
+
+_NEEDS_DB_RE = re.compile(
+    r"\b(tampilkan|cari|cek|berapa|jumlah|daftar|list|stok|stock|po|pr|grn|"
+    r"supplier|vendor|item|barang|harga|total|terbaru|pending|status|data|detail|"
+    r"siapa|nama|user)\b",
+    re.IGNORECASE,
+)
+
+_SOP_OR_GUIDE_RE = re.compile(
+    r"\b(alur|cara|bagaimana|gimana|prosedur|sop|syarat|panduan|ketentuan|"
+    r"apa itu|apakah bisa|bisa buat|bisa bikin|fitur|kemampuan)\b",
+    re.IGNORECASE,
+)
+
+
+_SENSITIVE_COL_RE = re.compile(
+    r"(password|passwd|secret|token|api_key|otp|reset_code|email|phone|hp|rekening|account_no)",
+    re.IGNORECASE,
+)
+
+
+def _get_accessible_schema(db_dsn: str) -> tuple[dict[str, list[str]], list[str]]:
+    now = time.monotonic()
+    cached = _SCHEMA_CACHE.get(db_dsn)
+    if cached and (now - cached[0]) < _SCHEMA_TTL_SECONDS:
+        return cached[1]
+
+    col_query = """
+        SELECT c.table_name, c.column_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public'
+          AND t.table_type IN ('BASE TABLE', 'VIEW')
+          AND has_column_privilege(current_user, quote_ident(c.table_schema) || '.' || quote_ident(c.table_name), c.column_name, 'SELECT')
+        ORDER BY c.table_name, c.ordinal_position
+    """
+    fk_query = """
+        SELECT
+            kcu.table_name AS src_table,
+            kcu.column_name AS src_col,
+            ccu.table_name AS dst_table,
+            ccu.column_name AS dst_col
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema = kcu.table_schema
+        JOIN information_schema.constraint_column_usage ccu
+          ON ccu.constraint_name = tc.constraint_name
+         AND ccu.table_schema = tc.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY'
+          AND tc.table_schema = 'public'
+        ORDER BY kcu.table_name, kcu.column_name
+    """
+    tables: dict[str, list[str]] = {}
+    fks: list[str] = []
+    with psycopg.connect(db_dsn, connect_timeout=5) as conn:
+        with conn.cursor() as cur:
+            cur.execute(col_query)
+            for table_name, col_name in cur.fetchall():
+                tables.setdefault(table_name, []).append(col_name)
+            try:
+                cur.execute(fk_query)
+                for src_t, src_c, dst_t, dst_c in cur.fetchall():
+                    if src_t in tables and dst_t in tables:
+                        fks.append(f"{src_t}.{src_c} -> {dst_t}.{dst_c}")
+            except Exception:
+                pass
+
+    result = (tables, fks)
+    _SCHEMA_CACHE[db_dsn] = (now, result)
+    return result
+
+
+def get_schema_summary(db_dsn: str, question: str = "", system_prompt: str = "") -> str:
+    tables, fks = _get_accessible_schema(db_dsn)
+    if not tables:
+        return "(tidak ada tabel yang dapat diakses)"
+
+    if len(tables) <= 18:
+        selected = list(tables.items())
+    else:
+        ctx_low = f"{question} {system_prompt}".lower()
+        tokens = set(re.findall(r"[a-z0-9]{2,}", question.lower()))
+        core = {
+            "in_ms_item", "in_ms_item_stock", "in_ms_uom", "in_po", "in_po_detail",
+            "in_pr", "in_pr_item", "in_grn", "in_grn_detail", "in_supplier",
+            "ms_project", "ms_department", "ms_ai_knowledge", "ms_user",
+        }
+        scored: list[tuple[int, str, list[str]]] = []
+        for tbl, cols in tables.items():
+            score = 2 if tbl in core else 0
+            if tbl.lower() in ctx_low:
+                score += 6
+            hay = f"{tbl} {' '.join(cols)}".lower()
+            score += sum(1 for tok in tokens if tok in hay)
+            scored.append((score, tbl, cols))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        selected = [(tbl, cols) for _, tbl, cols in scored[:18]]
+
+    selected_names = {tbl for tbl, _ in selected}
+    lines = [f"- {tbl}({', '.join(cols[:35])})" for tbl, cols in selected]
+    rel_fks = [
+        fk for fk in fks
+        if fk.split(".", 1)[0] in selected_names and fk.split(" -> ", 1)[1].split(".", 1)[0] in selected_names
+    ]
+    if not rel_fks:
+        pk_map = {
+            cols[0]: tbl
+            for tbl, cols in selected
+            if cols and cols[0].endswith("_id")
+        }
+        for tbl, cols in selected:
+            for col in cols[1:22]:
+                target_tbl = pk_map.get(col)
+                if target_tbl and target_tbl != tbl:
+                    rel_fks.append(f"{tbl}.{col} -> {target_tbl}.{col}")
+    if rel_fks:
+        lines.append("\nRelasi JOIN:")
+        lines.extend(f"- {fk}" for fk in rel_fks[:20])
+    return "\n".join(lines)
+
+
+def validate_readonly_sql(raw_sql: str) -> str:
+    sql = raw_sql.strip()
+    sql = re.sub(r"^```(?:sql)?\s*", "", sql, flags=re.IGNORECASE)
+    sql = re.sub(r"\s*```$", "", sql).strip()
+    sql = sql.rstrip(";").strip()
+
+    if not sql:
+        raise ValueError("Empty SQL query")
+    if ";" in sql:
+        raise ValueError("Multiple SQL statements are not allowed")
+    if not re.match(r"^(select|with)\b", sql, re.IGNORECASE):
+        raise ValueError("Only SELECT or WITH queries are allowed")
+    if _FORBIDDEN_SQL_RE.search(sql):
+        raise ValueError("Forbidden SQL keyword detected")
+
+    if not re.search(r"\blimit\s+\d+\b", sql, re.IGNORECASE):
+        sql = f"{sql} LIMIT 10"
+    else:
+        sql = re.sub(
+            r"\blimit\s+(\d+)\b",
+            lambda m: f"LIMIT {min(int(m.group(1)), 10)}",
+            sql,
+            flags=re.IGNORECASE,
+        )
+    return sql
+
+
+def _split_multiword_ilike(sql: str) -> str | None:
+    """If a query returned 0 rows with a multi-word ILIKE '%a b%', split into (col ILIKE '%a%' AND col ILIKE '%b%')."""
+    changed = False
+
+    def _repl(m: re.Match[str]) -> str:
+        nonlocal changed
+        col, term = m.group(1), m.group(2).strip()
+        words = [w for w in term.split() if len(w) >= 1]
+        if len(words) < 2:
+            return m.group(0)
+        changed = True
+        conds = " AND ".join(f"{col} ILIKE '%{w}%'" for w in words[:4])
+        return f"({conds})"
+
+    new_sql = re.sub(
+        r"([a-zA-Z_][a-zA-Z0-9_.]*)\s+ILIKE\s+'%([^'%]+)%'",
+        _repl,
+        sql,
+        flags=re.IGNORECASE,
+    )
+    return new_sql if changed else None
+
+
+def run_readonly_query(db_dsn: str, sql: str) -> list[dict[str, Any]]:
+    safe_sql = validate_readonly_sql(sql)
+    with psycopg.connect(db_dsn, connect_timeout=5, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(safe_sql)
+            rows = cur.fetchmany(10)
+    return [dict(r) for r in rows]
+
+
+def _sanitize_rows_for_llm(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strip internal primary/foreign key IDs while keeping business codes (po_code, pr_code, item_code)."""
+    sanitized: list[dict[str, Any]] = []
+    for row in rows:
+        clean_row = {}
+        for k, v in row.items():
+            kl = k.lower()
+            if (
+                kl == "id"
+                or kl.endswith("_id")
+                or kl in {"user_created", "user_modified", "user_approved"}
+                or _SENSITIVE_COL_RE.search(kl)
+            ):
+                continue
+            clean_row[k] = v
+        sanitized.append(clean_row if clean_row else row)
+    return sanitized
+
+
+def _extract_sql_json(text: str) -> str | None:
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    if not cleaned.startswith("{"):
+        match = re.search(r"\{[^{}]*\"sql\"\s*:\s*\"[^\"]+\"[^{}]*\}", cleaned, re.DOTALL)
+        if not match:
+            return None
+        cleaned = match.group(0)
+    try:
+        obj = json.loads(cleaned)
+        sql = obj.get("sql")
+        return str(sql).strip() if sql else None
+    except Exception:
+        return None
+
+
+def _apply_model_opts(payload: dict[str, Any], llm_model: str) -> dict[str, Any]:
+    if "qwen3" in llm_model.lower() and "qwen3.5" not in llm_model.lower():
+        payload["reasoning_effort"] = "none"
+    return payload
+
+
+def _get_learned_examples(conn, project_id: int, question: str, top_k: int = 3) -> list[dict[str, str]]:
+    if conn is None or project_id <= 0:
+        return []
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT question, sql_query, hit_count FROM learned_queries WHERE project_id = %s ORDER BY hit_count DESC, updated_at DESC LIMIT 50",
+            (project_id,),
+        )
+        rows = cur.fetchall()
+    if not rows:
+        return []
+
+    q_tokens = set(re.findall(r"[a-z0-9]{2,}", question.lower()))
+    scored: list[tuple[int, dict[str, str]]] = []
+    for r in rows:
+        r_tokens = set(re.findall(r"[a-z0-9]{2,}", r["question"].lower()))
+        overlap = len(q_tokens & r_tokens)
+        if overlap > 0:
+            scored.append((overlap, {"question": r["question"], "sql_query": r["sql_query"]}))
+    scored.sort(key=lambda x: -x[0])
+    return [item for _, item in scored[:top_k]]
+
+
+def _save_learned_query(conn, project_id: int, question: str, sql_query: str) -> None:
+    if conn is None or project_id <= 0:
+        return
+    clean_q = question.strip()[:480]
+    if not clean_q:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id FROM learned_queries WHERE project_id = %s AND question = %s LIMIT 1",
+            (project_id, clean_q),
+        )
+        existing = cur.fetchone()
+        if existing:
+            cur.execute(
+                "UPDATE learned_queries SET sql_query = %s, hit_count = hit_count + 1 WHERE id = %s",
+                (sql_query, existing["id"]),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO learned_queries (project_id, question, sql_query) VALUES (%s, %s, %s)",
+                (project_id, clean_q, sql_query),
+            )
+    conn.commit()
+
+
+async def answer_with_sql_agent(
+    http_client: httpx.AsyncClient,
+    llm_base_url: str,
+    llm_api_key: str,
+    llm_model: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    db_dsn: str,
+    temperature: float = 0.2,
+    db_conn=None,
+    project_id: int = 0,
+) -> tuple[str, int, int, str | None]:
+    last_user_msg = messages[-1].get("content", "") if messages else ""
+    schema_summary = get_schema_summary(db_dsn, last_user_msg, system_prompt)
+    learned = _get_learned_examples(db_conn, project_id, last_user_msg)
+    learned_block = ""
+    if learned:
+        examples_text = "\n".join(
+            f'- Tanya: "{ex["question"]}" -> SQL: {ex["sql_query"]}' for ex in learned
+        )
+        learned_block = f"\n\nContoh SQL yang terbukti berhasil sebelumnya:\n{examples_text}"
+
+    planner_system = (
+        f"{system_prompt}{learned_block}\n\n"
+        "Anda terhubung ke database PostgreSQL (READ-ONLY). Daftar tabel dan kolom PERSIS:\n"
+        f"{schema_summary}\n\n"
+        "ATURAN WAJIB:\n"
+        "1. Jika pertanyaan butuh data database, balas HANYA dengan JSON: "
+        '{"sql": "SELECT ... LIMIT 3"}\n'
+        "2. Jika user tidak menyebut jumlah angka tertentu (misal 'tampilkan PO terbaru', 'tampilkan supplier'), gunakan LIMIT 3. Jika user menyebut angka, maksimal LIMIT 10.\n"
+        "3. HANYA gunakan nama tabel dan kolom yang tertulis di daftar di atas. JANGAN menebak nama kolom.\n"
+        "4. Gunakan JOIN sesuai Relasi JOIN agar hasil lengkap (misal nama barang, satuan/UOM, gudang/lokasi, nama supplier, harga/moving avg cost, tanggal, status).\n"
+        "5. Jika user mencari nama barang/supplier multi-kata (misal 'kertas a4'), pecah kata kunci dengan AND (contoh: nama ILIKE '%kertas%' AND nama ILIKE '%a4%').\n"
+        "6. Jika pertanyaan tidak butuh database (misal penjelasan/SOP/alur/kemampuan asisten), jawab langsung dengan paragraf rapi dan poin terstruktur dalam Bahasa Indonesia TANPA menyebut kata 'SQL', 'SELECT', 'query', atau nama tabel teknis. Jika user bertanya apakah Anda bisa membuat/mengubah/hapus data (seperti buat PO/PR), jawab JUJUR bahwa saat ini Anda hanya bisa membaca data & menjelaskan alurnya (belum bisa membuat/mengubah transaksi langsung)."
+    )
+
+    endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {llm_api_key}"}
+
+    llm_messages = [{"role": "system", "content": planner_system}] + messages
+    resp1 = await http_client.post(
+        endpoint,
+        json=_apply_model_opts(
+            {
+                "model": llm_model,
+                "messages": llm_messages,
+                "temperature": 0.0,
+                "max_tokens": 400,
+                "stream": False,
+            },
+            llm_model,
+        ),
+        headers=headers,
+    )
+    resp1.raise_for_status()
+    data1 = resp1.json()
+    u1 = data1.get("usage") or {}
+    pt = int(u1.get("prompt_tokens", 0))
+    ct = int(u1.get("completion_tokens", 0))
+    first_content = (data1.get("choices") or [{}])[0].get("message", {}).get("content", "")
+
+    candidate_sql = _extract_sql_json(first_content)
+    is_sop_question = bool(_SOP_OR_GUIDE_RE.search(last_user_msg)) and not bool(
+        re.search(r"\b(tampilkan|cari|cek|berapa|jumlah|daftar|list|terbaru|pending)\b", last_user_msg, re.IGNORECASE)
+    )
+    if not candidate_sql and _NEEDS_DB_RE.search(last_user_msg) and not is_sop_question:
+        force_resp = await http_client.post(
+            endpoint,
+            json=_apply_model_opts(
+                {
+                    "model": llm_model,
+                    "messages": llm_messages
+                    + [
+                        {
+                            "role": "user",
+                            "content": 'Pertanyaan ini WAJIB mengambil data nyata dari database. Balas HANYA dengan JSON: {"sql": "SELECT ..."}',
+                        }
+                    ],
+                    "temperature": 0.0,
+                    "stream": False,
+                },
+                llm_model,
+            ),
+            headers=headers,
+        )
+        force_resp.raise_for_status()
+        force_data = force_resp.json()
+        fu = force_data.get("usage") or {}
+        pt += int(fu.get("prompt_tokens", 0))
+        ct += int(fu.get("completion_tokens", 0))
+        forced_content = (force_data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        candidate_sql = _extract_sql_json(forced_content)
+        if candidate_sql:
+            first_content = forced_content
+
+    if not candidate_sql:
+        return first_content, pt, ct, None
+
+    rows: list[dict[str, Any]] | None = None
+    last_err: Exception | None = None
+    for attempt in range(2):
+        try:
+            rows = run_readonly_query(db_dsn, candidate_sql)
+            last_err = None
+            break
+        except Exception as exc:
+            last_err = exc
+            if attempt == 1:
+                break
+            fix_resp = await http_client.post(
+                endpoint,
+                json=_apply_model_opts(
+                    {
+                        "model": llm_model,
+                        "messages": llm_messages
+                        + [
+                            {"role": "assistant", "content": first_content},
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"SQL tersebut error: {exc}\n"
+                                    "Perbaiki SQL HANYA menggunakan nama kolom yang ada di daftar skema. "
+                                    'Balas HANYA dengan JSON: {"sql": "SELECT ..."}'
+                                ),
+                            },
+                        ],
+                        "temperature": 0.0,
+                        "stream": False,
+                    },
+                    llm_model,
+                ),
+                headers=headers,
+            )
+            fix_resp.raise_for_status()
+            fix_data = fix_resp.json()
+            fu = fix_data.get("usage") or {}
+            pt += int(fu.get("prompt_tokens", 0))
+            ct += int(fu.get("completion_tokens", 0))
+            fixed_content = (fix_data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+            fixed_sql = _extract_sql_json(fixed_content)
+            if not fixed_sql:
+                break
+            candidate_sql = fixed_sql
+
+    if last_err is not None or rows is None:
+        return (
+            "Maaf, saya belum menemukan struktur data yang tepat untuk pertanyaan itu. "
+            "Coba sebutkan kata kunci yang lebih spesifik (misal kode barang, nomor PO, atau nama supplier).",
+            pt,
+            ct,
+            candidate_sql,
+        )
+
+    if not rows:
+        split_sql = _split_multiword_ilike(candidate_sql)
+        if split_sql:
+            try:
+                retry_rows = run_readonly_query(db_dsn, split_sql)
+                if retry_rows:
+                    rows = retry_rows
+                    candidate_sql = split_sql
+            except Exception:
+                pass
+
+    if rows:
+        _save_learned_query(db_conn, project_id, last_user_msg, candidate_sql)
+    db_result_text = json.dumps(_sanitize_rows_for_llm(rows), default=str, ensure_ascii=False)
+
+    answer_messages = [
+        {
+            "role": "system",
+            "content": (
+                f"{system_prompt}\n"
+                "Jawab PERSIS sesuai pertanyaan user dalam Bahasa Indonesia yang singkat, padat, dan akurat.\n"
+                "ATURAN KETAT:\n"
+                "1. Jawab HANYA menggunakan kolom dan nilai yang BENAR-BENAR ADA di Data hasil di bawah. JANGAN menambah field/label yang tidak ada di Data hasil.\n"
+                "2. DILARANG menampilkan ID internal database (seperti user_id, po_id, supplier_id). Kode dokumen bisnis (seperti po_code, pr_code, item_code) dan nama BOLEH ditampilkan.\n"
+                "3. Format angka uang dengan rapi dalam Rupiah (contoh: Rp 270.000, bukan 270000.0000) dan bulatkan stok bila desimalnya .00.\n"
+                "4. Awali dengan 1 kalimat ringkas jumlah temuan (contoh: 'Ditemukan **3 data** untuk ...:'), lalu buat **1 card `###` TERPISAH untuk SETIAP baris data** (maksimal 10 card):\n"
+                "### <Nilai Utama (Nama Barang / Kode PO / Nama Supplier)>\n"
+                "- <Label>: <Nilai>\n"
+                "(Tampilkan semua kolom relevan di baris tersebut: Kode Barang, Lokasi Gudang, Stok + Satuan, Moving Avg Cost/Harga, Status. Jika ada min_stock dan stok <= min_stock, tulis Status: Menipis. JANGAN menggabungkan beberapa baris ke dalam 1 card, dan JANGAN ulangi judul `###` di baris `- Label: Nilai`.)\n"
+                "5. Hanya jika pertanyaan berupa penjelasan/SOP atau ringkasan angka tunggal (misal 'berapa total PO?'), jawab dengan paragraf singkat yang rapi.\n"
+                "6. Jangan sebut kata 'SQL', 'query', atau nama tabel."
+            ),
+        },
+        *messages,
+        {
+            "role": "user",
+            "content": f"Data hasil:\n{db_result_text}",
+        },
+    ]
+
+    resp2 = await http_client.post(
+        endpoint,
+        json=_apply_model_opts(
+            {
+                "model": llm_model,
+                "messages": answer_messages,
+                "temperature": 0.1,
+                "max_tokens": 700,
+                "stream": False,
+            },
+            llm_model,
+        ),
+        headers=headers,
+    )
+    resp2.raise_for_status()
+    data2 = resp2.json()
+    u2 = data2.get("usage") or {}
+    pt += int(u2.get("prompt_tokens", 0))
+    ct += int(u2.get("completion_tokens", 0))
+    final_reply = (data2.get("choices") or [{}])[0].get("message", {}).get("content", "")
+    return final_reply, pt, ct, candidate_sql
