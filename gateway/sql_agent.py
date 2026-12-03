@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 import json
 import re
 import time
@@ -95,7 +96,7 @@ def get_schema_summary(db_dsn: str, question: str = "", system_prompt: str = "")
     if not tables:
         return "(tidak ada tabel yang dapat diakses)"
 
-    if len(tables) <= 18:
+    if len(tables) <= 12:
         selected = list(tables.items())
     else:
         ctx_low = f"{question} {system_prompt}".lower()
@@ -114,7 +115,7 @@ def get_schema_summary(db_dsn: str, question: str = "", system_prompt: str = "")
             score += sum(1 for tok in tokens if tok in hay)
             scored.append((score, tbl, cols))
         scored.sort(key=lambda x: (-x[0], x[1]))
-        selected = [(tbl, cols) for _, tbl, cols in scored[:18]]
+        selected = [(tbl, cols) for _, tbl, cols in scored[:12]]
 
     selected_names = {tbl for tbl, _ in selected}
     lines = [f"- {tbl}({', '.join(cols[:35])})" for tbl, cols in selected]
@@ -240,6 +241,28 @@ def _apply_model_opts(payload: dict[str, Any], llm_model: str) -> dict[str, Any]
     return payload
 
 
+def _normalize_question(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _find_cached_sql(conn, project_id: int, question: str) -> str | None:
+    if conn is None or project_id <= 0:
+        return None
+    norm_q = _normalize_question(question)
+    if not norm_q:
+        return None
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT question, sql_query FROM learned_queries WHERE project_id = %s ORDER BY hit_count DESC, updated_at DESC LIMIT 80",
+            (project_id,),
+        )
+        rows = cur.fetchall()
+    for r in rows:
+        if _normalize_question(r["question"]) == norm_q:
+            return r["sql_query"]
+    return None
+
+
 def _get_learned_examples(conn, project_id: int, question: str, top_k: int = 3) -> list[dict[str, str]]:
     if conn is None or project_id <= 0:
         return []
@@ -288,7 +311,7 @@ def _save_learned_query(conn, project_id: int, question: str, sql_query: str) ->
     conn.commit()
 
 
-async def answer_with_sql_agent(
+async def _prepare_sql_or_direct(
     http_client: httpx.AsyncClient,
     llm_base_url: str,
     llm_api_key: str,
@@ -296,11 +319,24 @@ async def answer_with_sql_agent(
     system_prompt: str,
     messages: list[dict[str, str]],
     db_dsn: str,
-    temperature: float = 0.2,
     db_conn=None,
     project_id: int = 0,
-) -> tuple[str, int, int, str | None]:
+) -> tuple[str, Any, int, int, str | None]:
     last_user_msg = messages[-1].get("content", "") if messages else ""
+    endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {llm_api_key}"}
+
+    # 1. Direct SQL Cache Hit (skip LLM Planner completely)
+    cached_sql = _find_cached_sql(db_conn, project_id, last_user_msg)
+    if cached_sql:
+        try:
+            cached_rows = run_readonly_query(db_dsn, cached_sql)
+            if cached_rows:
+                _save_learned_query(db_conn, project_id, last_user_msg, cached_sql)
+                return "rows", cached_rows, 0, 0, cached_sql
+        except Exception:
+            pass
+
     schema_summary = get_schema_summary(db_dsn, last_user_msg, system_prompt)
     learned = _get_learned_examples(db_conn, project_id, last_user_msg)
     learned_block = ""
@@ -384,7 +420,7 @@ async def answer_with_sql_agent(
             first_content = forced_content
 
     if not candidate_sql:
-        return first_content, pt, ct, None
+        return "direct", first_content, pt, ct, None
 
     rows: list[dict[str, Any]] | None = None
     last_err: Exception | None = None
@@ -434,6 +470,7 @@ async def answer_with_sql_agent(
 
     if last_err is not None or rows is None:
         return (
+            "direct",
             "Maaf, saya belum menemukan struktur data yang tepat untuk pertanyaan itu. "
             "Coba sebutkan kata kunci yang lebih spesifik (misal kode barang, nomor PO, atau nama supplier).",
             pt,
@@ -454,9 +491,12 @@ async def answer_with_sql_agent(
 
     if rows:
         _save_learned_query(db_conn, project_id, last_user_msg, candidate_sql)
-    db_result_text = json.dumps(_sanitize_rows_for_llm(rows), default=str, ensure_ascii=False)
+    return "rows", rows, pt, ct, candidate_sql
 
-    answer_messages = [
+
+def _build_answer_messages(system_prompt: str, messages: list[dict[str, str]], rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    db_result_text = json.dumps(_sanitize_rows_for_llm(rows), default=str, ensure_ascii=False)
+    return [
         {
             "role": "system",
             "content": (
@@ -481,6 +521,29 @@ async def answer_with_sql_agent(
         },
     ]
 
+
+async def answer_with_sql_agent(
+    http_client: httpx.AsyncClient,
+    llm_base_url: str,
+    llm_api_key: str,
+    llm_model: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    db_dsn: str,
+    temperature: float = 0.2,
+    db_conn=None,
+    project_id: int = 0,
+) -> tuple[str, int, int, str | None]:
+    kind, data, pt, ct, candidate_sql = await _prepare_sql_or_direct(
+        http_client, llm_base_url, llm_api_key, llm_model, system_prompt, messages, db_dsn, db_conn, project_id
+    )
+    if kind == "direct":
+        return str(data), pt, ct, candidate_sql
+
+    endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {llm_api_key}"}
+    answer_messages = _build_answer_messages(system_prompt, messages, data)
+
     resp2 = await http_client.post(
         endpoint,
         json=_apply_model_opts(
@@ -502,3 +565,62 @@ async def answer_with_sql_agent(
     ct += int(u2.get("completion_tokens", 0))
     final_reply = (data2.get("choices") or [{}])[0].get("message", {}).get("content", "")
     return final_reply, pt, ct, candidate_sql
+
+
+async def stream_sql_agent(
+    http_client: httpx.AsyncClient,
+    llm_base_url: str,
+    llm_api_key: str,
+    llm_model: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    db_dsn: str,
+    db_conn=None,
+    project_id: int = 0,
+) -> AsyncIterator[tuple[str, Any]]:
+    yield ("status", "Memeriksa skema & data database...")
+    kind, data, pt, ct, candidate_sql = await _prepare_sql_or_direct(
+        http_client, llm_base_url, llm_api_key, llm_model, system_prompt, messages, db_dsn, db_conn, project_id
+    )
+    if kind == "direct":
+        text = str(data)
+        yield ("delta", text)
+        yield ("done", (text, pt, ct, candidate_sql))
+        return
+
+    yield ("status", "Menyusun jawaban...")
+    endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {llm_api_key}"}
+    answer_messages = _build_answer_messages(system_prompt, messages, data)
+    payload = _apply_model_opts(
+        {
+            "model": llm_model,
+            "messages": answer_messages,
+            "temperature": 0.1,
+            "max_tokens": 700,
+            "stream": True,
+        },
+        llm_model,
+    )
+
+    chunks: list[str] = []
+    async with http_client.stream("POST", endpoint, json=payload, headers=headers) as resp:
+        resp.raise_for_status()
+        async for raw_line in resp.aiter_lines():
+            line = raw_line.strip()
+            if not line.startswith("data:"):
+                continue
+            body_str = line[5:].strip()
+            if body_str == "[DONE]":
+                break
+            try:
+                evt = json.loads(body_str)
+                delta = ((evt.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                if delta:
+                    chunks.append(delta)
+                    yield ("delta", delta)
+            except Exception:
+                continue
+
+    full_reply = "".join(chunks)
+    yield ("done", (full_reply, pt, ct, candidate_sql))

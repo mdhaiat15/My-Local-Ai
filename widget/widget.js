@@ -724,18 +724,68 @@
     try {
       const reqHeaders = { "Content-Type": "application/json" };
       if (apiKey) reqHeaders["X-API-Key"] = apiKey;
-      const res = await fetch(chatUrl, {
+      const useStream = !(scriptEl && scriptEl.dataset.chatUrl);
+      const targetUrl = useStream ? `${apiBase}/v1/chat/stream` : chatUrl;
+
+      const res = await fetch(targetUrl, {
         method: "POST",
         headers: reqHeaders,
         body: JSON.stringify({ messages: history.slice(-10) }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || data.message || "Gagal memanggil server AI");
 
-      typingBubble.innerHTML = formatReplyHtml(data.reply);
-      attachCopyButton(meta, data.reply);
-      history.push({ role: "assistant", content: data.reply });
-      savedMessages.push({ role: "bot", text: data.reply, time: nowTimeStr() });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || errData.message || "Gagal memanggil server AI");
+      }
+
+      let finalReply = "";
+      if (useStream && res.body && res.headers.get("content-type")?.includes("text/event-stream")) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let streamedText = "";
+        let currentEvent = "message";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split(/\r?\n/);
+          buf = lines.pop() || "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) {
+              currentEvent = "message";
+              continue;
+            }
+            if (line.startsWith("event:")) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              const payload = JSON.parse(line.slice(5).trim() || "{}");
+              if (currentEvent === "status" && !streamedText) {
+                typingBubble.innerHTML = `<p style="font-size:12px;color:#64748b;">⏳ ${escapeHtml(payload.text || "Memproses...")}</p>`;
+              } else if (currentEvent === "delta" && payload.text) {
+                streamedText += payload.text;
+                typingBubble.innerHTML = formatReplyHtml(streamedText);
+                messagesEl.scrollTop = messagesEl.scrollHeight;
+              } else if (currentEvent === "error") {
+                throw new Error(payload.detail || "Terjadi kesalahan streaming");
+              } else if (currentEvent === "done") {
+                finalReply = payload.reply || streamedText;
+              }
+            }
+          }
+        }
+        if (!finalReply) finalReply = streamedText;
+      } else {
+        const data = await res.json();
+        finalReply = data.reply;
+      }
+
+      typingBubble.innerHTML = formatReplyHtml(finalReply);
+      attachCopyButton(meta, finalReply);
+      history.push({ role: "assistant", content: finalReply });
+      savedMessages.push({ role: "bot", text: finalReply, time: nowTimeStr() });
       saveDailyChat();
     } catch (err) {
       typingBubble.innerHTML = `<p style="color:#b91c1c;">Maaf, terjadi gangguan: ${escapeHtml(err.message)}</p>`;
