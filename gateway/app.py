@@ -12,7 +12,7 @@ import httpx
 import pymysql
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pymysql.cursors import DictCursor
@@ -24,7 +24,7 @@ from gateway.rag import (
     search_relevant_chunks,
     verify_document_with_ai,
 )
-from gateway.sql_agent import answer_with_sql_agent
+from gateway.sql_agent import answer_with_sql_agent, stream_sql_agent
 from gateway.templates_kb import build_sample_docx, build_sample_pdf
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -202,6 +202,44 @@ def _fast_greeting_reply(raw_text: str) -> str | None:
     return None
 
 
+_ANSWER_CACHE: dict[tuple[int, str], tuple[float, str]] = {}
+_ANSWER_CACHE_TTL = 120.0
+
+
+def _norm_cache_key(project_id: int, text: str) -> tuple[int, str]:
+    norm = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return (project_id, norm)
+
+
+def _get_cached_answer(project_id: int, messages: list[dict]) -> str | None:
+    if len(messages) != 1:
+        return None
+    key = _norm_cache_key(project_id, messages[0].get("content", ""))
+    if not key[1]:
+        return None
+    entry = _ANSWER_CACHE.get(key)
+    if entry and (time.monotonic() - entry[0]) < _ANSWER_CACHE_TTL:
+        return entry[1]
+    if entry:
+        _ANSWER_CACHE.pop(key, None)
+    return None
+
+
+def _set_cached_answer(project_id: int, messages: list[dict], reply: str) -> None:
+    if len(messages) != 1 or not reply.strip():
+        return
+    key = _norm_cache_key(project_id, messages[0].get("content", ""))
+    if not key[1]:
+        return
+    if len(_ANSWER_CACHE) > 200:
+        _ANSWER_CACHE.clear()
+    _ANSWER_CACHE[key] = (time.monotonic(), reply)
+
+
+def _sse_event(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 app = FastAPI(title="My AI Chatbot Gateway", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
@@ -313,6 +351,23 @@ async def chat(
             }
 
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
+    cached_reply = _get_cached_answer(project["id"], messages)
+    if cached_reply is not None:
+        return {
+            "project": project["name"],
+            "model": settings.llm_model,
+            "reply": cached_reply,
+            "latency_ms": 1,
+            "cached": True,
+            "usage": {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "monthly_used": used_tokens,
+                "monthly_limit": project["monthly_token_limit"],
+            },
+        }
+
     last_user_msg = messages[-1]["content"] if messages else ""
     with get_db() as conn:
         rag_chunks = await search_relevant_chunks(
@@ -399,11 +454,14 @@ async def chat(
             )
         conn.commit()
 
+    _set_cached_answer(project["id"], messages, reply)
+
     return {
         "project": project["name"],
         "model": settings.llm_model,
         "reply": reply,
         "latency_ms": latency_ms,
+        "cached": False,
         "usage": {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
@@ -412,6 +470,142 @@ async def chat(
             "monthly_limit": project["monthly_token_limit"],
         },
     }
+
+
+@app.post("/v1/chat/stream")
+async def chat_stream(
+    payload: ChatRequest,
+    project: dict = Depends(get_project_by_key),
+) -> StreamingResponse:
+    messages = [{"role": m.role, "content": m.content} for m in payload.messages]
+
+    async def event_gen():
+        started = time.perf_counter()
+        if len(messages) == 1 and messages[0]["role"] == "user":
+            fast_reply = _fast_greeting_reply(messages[0]["content"])
+            if fast_reply is not None:
+                yield _sse_event("delta", {"text": fast_reply})
+                yield _sse_event("done", {"reply": fast_reply, "latency_ms": 1, "cached": True})
+                return
+
+        cached_reply = _get_cached_answer(project["id"], messages)
+        if cached_reply is not None:
+            yield _sse_event("delta", {"text": cached_reply})
+            yield _sse_event("done", {"reply": cached_reply, "latency_ms": 1, "cached": True})
+            return
+
+        yield _sse_event("status", {"text": "Mencari referensi dokumen..."})
+        last_user_msg = messages[-1]["content"] if messages else ""
+        with get_db() as conn:
+            rag_chunks = await search_relevant_chunks(
+                app.state.http_client,
+                settings.llm_base_url,
+                conn,
+                project["id"],
+                last_user_msg,
+                top_k=3,
+                embed_model=settings.embed_model,
+            )
+
+        effective_prompt = project["system_prompt"]
+        if rag_chunks:
+            rag_context = "\n\n".join(f"[{i+1}] {c}" for i, c in enumerate(rag_chunks))
+            effective_prompt = (
+                f"{effective_prompt}\n\n"
+                "Referensi Knowledge Base Klien (gunakan jika relevan untuk menjawab):\n"
+                f"{rag_context}"
+            )
+
+        full_reply = ""
+        prompt_tokens = 0
+        completion_tokens = 0
+        try:
+            if project.get("db_dsn"):
+                with get_db() as lq_conn:
+                    async for ev_type, ev_val in stream_sql_agent(
+                        http_client=app.state.http_client,
+                        llm_base_url=settings.llm_base_url,
+                        llm_api_key=settings.llm_api_key,
+                        llm_model=settings.llm_model,
+                        system_prompt=effective_prompt,
+                        messages=messages,
+                        db_dsn=project["db_dsn"],
+                        db_conn=lq_conn,
+                        project_id=project["id"],
+                    ):
+                        if ev_type == "status":
+                            yield _sse_event("status", {"text": ev_val})
+                        elif ev_type == "delta":
+                            yield _sse_event("delta", {"text": ev_val})
+                        elif ev_type == "done":
+                            full_reply, prompt_tokens, completion_tokens, _ = ev_val
+            else:
+                yield _sse_event("status", {"text": "Menyusun jawaban..."})
+                endpoint = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
+                headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
+                body: dict = {
+                    "model": settings.llm_model,
+                    "messages": [{"role": "system", "content": effective_prompt}] + messages,
+                    "temperature": payload.temperature,
+                    "stream": True,
+                }
+                if "qwen3" in settings.llm_model.lower() and "qwen3.5" not in settings.llm_model.lower():
+                    body["reasoning_effort"] = "none"
+                chunks: list[str] = []
+                async with app.state.http_client.stream("POST", endpoint, json=body, headers=headers) as resp:
+                    resp.raise_for_status()
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line.startswith("data:"):
+                            continue
+                        body_str = line[5:].strip()
+                        if body_str == "[DONE]":
+                            break
+                        try:
+                            evt = json.loads(body_str)
+                            delta = ((evt.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                            if delta:
+                                chunks.append(delta)
+                                yield _sse_event("delta", {"text": delta})
+                        except Exception:
+                            continue
+                full_reply = "".join(chunks)
+        except Exception as exc:
+            yield _sse_event("error", {"detail": f"LLM backend error: {exc}"})
+            return
+
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        total_tokens = prompt_tokens + completion_tokens
+        _set_cached_answer(project["id"], messages, full_reply)
+        try:
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO usage_logs
+                            (project_id, model, prompt_tokens, completion_tokens, total_tokens, latency_ms)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            project["id"],
+                            settings.llm_model,
+                            prompt_tokens,
+                            completion_tokens,
+                            total_tokens,
+                            latency_ms,
+                        ),
+                    )
+                conn.commit()
+        except Exception:
+            pass
+
+        yield _sse_event("done", {"reply": full_reply, "latency_ms": latency_ms, "cached": False})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/admin/projects", dependencies=[Depends(require_admin)])
