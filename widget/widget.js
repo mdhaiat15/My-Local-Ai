@@ -92,6 +92,20 @@
       return r;
     };
 
+    const formatBadgeValue = (val) => {
+      const low = val.trim().toLowerCase();
+      if (/^(approved|selesai|done|lunas|aktif|ready|ok)$/.test(low)) {
+        return `<span class="myai-badge myai-badge-ok">${inlineFmt(val)}</span>`;
+      }
+      if (/^(pending|menunggu|draft|proses|partial)$/.test(low)) {
+        return `<span class="myai-badge myai-badge-warn">${inlineFmt(val)}</span>`;
+      }
+      if (/^(menipis|habis|kosong|rejected|batal|cancelled|nonaktif)$/.test(low)) {
+        return `<span class="myai-badge myai-badge-err">${inlineFmt(val)}</span>`;
+      }
+      return inlineFmt(val);
+    };
+
     for (let i = 0; i < lines.length; i++) {
       const trimmed = lines[i].trim();
       if (trimmed.startsWith("\u0000CODE")) {
@@ -115,6 +129,31 @@
         continue;
       } else {
         closeTable();
+      }
+
+      // Data Card: ### Title followed by bullet lines (- Key: Value)
+      const h3Match = trimmed.match(/^###\s+(.+)$/);
+      if (h3Match && i + 1 < lines.length && /^[-*]\s+/.test(lines[i + 1].trim())) {
+        closeLists();
+        const cardTitle = h3Match[1];
+        const rowsHtml = [];
+        while (i + 1 < lines.length && /^[-*]\s+(.+)$/.test(lines[i + 1].trim())) {
+          i++;
+          const itemText = lines[i].trim().replace(/^[-*]\s+/, "");
+          const kvMatch = itemText.match(/^\*\*([^*:]+)\*\*\s*:\s*(.+)$/) || itemText.match(/^([^:]{2,36}):\s*(.+)$/);
+          if (kvMatch) {
+            rowsHtml.push(
+              `<div class="myai-data-kv"><span class="myai-kv-k">${inlineFmt(kvMatch[1].trim())}</span>` +
+              `<span class="myai-kv-v">${formatBadgeValue(kvMatch[2].trim())}</span></div>`
+            );
+          } else {
+            rowsHtml.push(`<div class="myai-data-line">${inlineFmt(itemText)}</div>`);
+          }
+        }
+        out.push(
+          `<div class="myai-data-card"><div class="myai-data-card-title">${inlineFmt(cardTitle)}</div>${rowsHtml.join("")}</div>`
+        );
+        continue;
       }
 
       const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
@@ -565,6 +604,46 @@
     }
     .myai-table tr:nth-child(even) td { background: #fafafa; }
     .myai-table tr:hover td { background: #f0fdf4; }
+
+    /* Executive Data Cards */
+    .myai-data-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-left: 3.5px solid var(--myai-accent);
+      border-radius: 10px;
+      padding: 9px 12px;
+      margin: 8px 0;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .myai-data-card-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 5px;
+    }
+    .myai-data-kv {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 11.8px;
+      padding: 3px 0;
+      border-bottom: 1px dashed #e2e8f0;
+    }
+    .myai-data-kv:last-child { border-bottom: none; padding-bottom: 0; }
+    .myai-kv-k { color: #64748b; flex-shrink: 0; }
+    .myai-kv-v { color: #0f172a; font-weight: 600; text-align: right; }
+    .myai-data-line { font-size: 12px; color: #334155; padding: 2px 0; }
+    .myai-badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .myai-badge-ok { background: #dcfce7; color: #166534; }
+    .myai-badge-warn { background: #fef3c7; color: #92400e; }
+    .myai-badge-err { background: #fee2e2; color: #991b1b; }
 
     .myai-msg-meta {
       width: 100%;
