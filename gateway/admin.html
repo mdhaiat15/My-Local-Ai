@@ -502,6 +502,80 @@
     </div>
   </div>
 
+  <!-- Widget Customizer Modal -->
+  <div id="widget-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:560px;">
+      <div class="modal-head">
+        <h3 id="widget-modal-title">Kustomisasi Widget Fly</h3>
+        <button id="widget-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <div id="widget-preview-bar" style="padding:12px 14px;border-radius:12px;color:#fff;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px;">
+            <span id="w-prev-title">My AI Assistant</span>
+            <span style="font-size:9px;padding:2px 6px;border-radius:999px;background:rgba(16,185,129,.25);border:1px solid rgba(110,231,183,.4);">ONLINE</span>
+          </div>
+          <div id="w-prev-sub" style="font-size:11px;opacity:.8;">Smart Data &amp; Knowledge Copilot</div>
+        </div>
+        <span style="font-size:11px;opacity:.8;">Live Preview</span>
+      </div>
+      <form id="widget-form">
+        <input id="w-project-id" type="hidden" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="field">
+            <label for="w-title">Judul Assistant</label>
+            <input id="w-title" type="text" required />
+          </div>
+          <div class="field">
+            <label for="w-subtitle">Subjudul</label>
+            <input id="w-subtitle" type="text" />
+          </div>
+          <div class="field">
+            <label for="w-theme">Tema Warna</label>
+            <select id="w-theme">
+              <option value="emerald">TPD Emerald (Hijau Elegan)</option>
+              <option value="indigo">Midnight Indigo</option>
+              <option value="ocean">Ocean Blue</option>
+              <option value="slate">Executive Slate</option>
+              <option value="custom">Custom Hex</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="w-position">Posisi Tombol Fly</label>
+            <select id="w-position">
+              <option value="right">Kanan Bawah</option>
+              <option value="left">Kiri Bawah</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="w-primary">Warna Primer (Hex)</label>
+            <input id="w-primary" type="text" placeholder="#064e3b" />
+          </div>
+          <div class="field">
+            <label for="w-accent">Warna Aksen (Hex)</label>
+            <input id="w-accent" type="text" placeholder="#10b981" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="w-welcome">Pesan Pembuka (Welcome Message)</label>
+          <input id="w-welcome" type="text" />
+        </div>
+        <div class="field">
+          <label for="w-placeholder">Placeholder Input</label>
+          <input id="w-placeholder" type="text" />
+        </div>
+        <div class="field">
+          <label for="w-prompts">Quick Prompts (1 baris = 1 tombol cepat di widget)</label>
+          <textarea id="w-prompts" rows="4" placeholder="Tampilkan 3 PO terbaru&#10;Tampilkan 3 PR pending&#10;Cek sisa stok barang"></textarea>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+          <button id="widget-cancel" class="btn btn-ghost" type="button">Batal</button>
+          <button class="btn" type="submit">Simpan Tampilan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
   <script>
@@ -626,6 +700,7 @@
                   <button class="btn btn-sm btn-ghost" data-edit="${p.id}">Edit</button>
                   <button class="btn btn-sm btn-icon btn-ghost" data-menu="${p.id}" aria-label="Menu Aksi">⋯</button>
                   <div class="dropdown hidden" id="menu-${p.id}">
+                    <button class="drop-item" data-widget="${p.id}">🎨 Kustomisasi Widget Fly</button>
                     <button class="drop-item" data-kb="${p.id}">📚 Knowledge Base</button>
                     <button class="drop-item" data-rotate="${p.id}">🔑 Rotate API Key</button>
                     <button class="drop-item" data-toggle="${p.id}" data-active="${active ? 0 : 1}">${active ? "⏸ Nonaktifkan" : "▶ Aktifkan"}</button>
@@ -745,6 +820,12 @@
         });
         return;
       }
+      const widgetBtn = e.target.closest("[data-widget]");
+      if (widgetBtn) {
+        const p = allProjects.find((x) => String(x.id) === widgetBtn.getAttribute("data-widget"));
+        if (p) openWidgetModal(p);
+        return;
+      }
       const kbBtn = e.target.closest("[data-kb]");
       if (kbBtn) {
         const pid = kbBtn.getAttribute("data-kb");
@@ -790,6 +871,78 @@
     });
 
     const kbModal = document.getElementById("kb-modal");
+    const widgetModal = document.getElementById("widget-modal");
+    const W_PRESETS = {
+      emerald: { primary: "#064e3b", accent: "#10b981" },
+      indigo: { primary: "#312e81", accent: "#6366f1" },
+      ocean: { primary: "#0c4a6e", accent: "#0ea5e9" },
+      slate: { primary: "#0f172a", accent: "#64748b" },
+    };
+
+    function updateWidgetPreview() {
+      const theme = document.getElementById("w-theme").value;
+      const preset = W_PRESETS[theme];
+      const primary = theme === "custom" ? document.getElementById("w-primary").value.trim() : (preset ? preset.primary : "#064e3b");
+      document.getElementById("widget-preview-bar").style.background = `linear-gradient(135deg, ${primary || "#064e3b"} 0%, #0f172a 100%)`;
+      document.getElementById("w-prev-title").textContent = document.getElementById("w-title").value || "My AI Assistant";
+      document.getElementById("w-prev-sub").textContent = document.getElementById("w-subtitle").value || "";
+    }
+
+    function openWidgetModal(project) {
+      const cfg = project.widget_config || {};
+      document.getElementById("widget-modal-title").textContent = `Kustomisasi Widget: ${project.name}`;
+      document.getElementById("w-project-id").value = project.id;
+      document.getElementById("w-title").value = cfg.title || project.name || "";
+      document.getElementById("w-subtitle").value = cfg.subtitle || "";
+      document.getElementById("w-theme").value = cfg.theme || "emerald";
+      document.getElementById("w-position").value = cfg.position || "right";
+      document.getElementById("w-primary").value = cfg.primary_color || "#064e3b";
+      document.getElementById("w-accent").value = cfg.accent_color || "#10b981";
+      document.getElementById("w-welcome").value = cfg.welcome_message || "";
+      document.getElementById("w-placeholder").value = cfg.placeholder || "";
+      document.getElementById("w-prompts").value = (cfg.quick_prompts || []).join("\n");
+      updateWidgetPreview();
+      widgetModal.classList.remove("hidden");
+    }
+
+    document.getElementById("widget-close").addEventListener("click", () => widgetModal.classList.add("hidden"));
+    document.getElementById("widget-cancel").addEventListener("click", () => widgetModal.classList.add("hidden"));
+    document.getElementById("w-theme").addEventListener("change", (e) => {
+      const p = W_PRESETS[e.target.value];
+      if (p) {
+        document.getElementById("w-primary").value = p.primary;
+        document.getElementById("w-accent").value = p.accent;
+      }
+      updateWidgetPreview();
+    });
+    ["w-title", "w-subtitle", "w-primary"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", updateWidgetPreview);
+    });
+    document.getElementById("widget-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pid = document.getElementById("w-project-id").value;
+      const prompts = document.getElementById("w-prompts").value
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api(`/admin/projects/${pid}/widget-config`, {
+        method: "PUT",
+        body: JSON.stringify({
+          title: document.getElementById("w-title").value.trim(),
+          subtitle: document.getElementById("w-subtitle").value.trim(),
+          theme: document.getElementById("w-theme").value,
+          position: document.getElementById("w-position").value,
+          primary_color: document.getElementById("w-primary").value.trim(),
+          accent_color: document.getElementById("w-accent").value.trim(),
+          welcome_message: document.getElementById("w-welcome").value.trim(),
+          placeholder: document.getElementById("w-placeholder").value.trim(),
+          quick_prompts: prompts,
+        }),
+      });
+      widgetModal.classList.add("hidden");
+      showToast("Tampilan widget berhasil disimpan!");
+      loadAll();
+    });
     async function loadKbList(pid) {
       const rows = await api(`/admin/projects/${pid}/knowledge`);
       document.getElementById("kb-tbody").innerHTML = rows.length
@@ -1000,7 +1153,7 @@
     // Realtime auto-refresh tiap 5 detik (pause saat modal atau dropdown terbuka)
     setInterval(() => {
       if (!adminKey || document.hidden) return;
-      const modalOpen = !modal.classList.contains("hidden") || !kbModal.classList.contains("hidden");
+      const modalOpen = !modal.classList.contains("hidden") || !kbModal.classList.contains("hidden") || !widgetModal.classList.contains("hidden");
       const anyDropdownOpen = Array.from(document.querySelectorAll(".dropdown")).some(
         (d) => !d.classList.contains("hidden")
       );

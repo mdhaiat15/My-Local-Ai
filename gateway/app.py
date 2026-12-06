@@ -94,6 +94,9 @@ def init_db() -> None:
             cur.execute("SHOW COLUMNS FROM projects LIKE 'db_dsn'")
             if not cur.fetchone():
                 cur.execute("ALTER TABLE projects ADD COLUMN db_dsn VARCHAR(512) NULL AFTER system_prompt")
+            cur.execute("SHOW COLUMNS FROM projects LIKE 'widget_config'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE projects ADD COLUMN widget_config LONGTEXT NULL AFTER db_dsn")
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS usage_logs (
@@ -275,6 +278,53 @@ class UpdateProjectRequest(BaseModel):
     is_active: int | None = Field(default=None, ge=0, le=1)
 
 
+class WidgetConfigRequest(BaseModel):
+    title: str = Field(default="My AI Assistant", min_length=1, max_length=80)
+    subtitle: str = Field(default="Smart Data & Knowledge Copilot", max_length=120)
+    theme: str = Field(default="emerald", max_length=32)
+    primary_color: str = Field(default="#064e3b", max_length=20)
+    accent_color: str = Field(default="#10b981", max_length=20)
+    position: str = Field(default="right", pattern="^(right|left)$")
+    welcome_message: str = Field(default="Halo! Ada yang bisa saya bantu hari ini?", max_length=500)
+    placeholder: str = Field(default="Tanyakan data, dokumen, atau SOP...", max_length=120)
+    quick_prompts: list[str] = Field(default_factory=list)
+
+
+def _default_widget_config(project_name: str = "My AI Assistant") -> dict:
+    return {
+        "title": project_name or "My AI Assistant",
+        "subtitle": "Smart Data & Knowledge Copilot",
+        "theme": "emerald",
+        "primary_color": "#064e3b",
+        "accent_color": "#10b981",
+        "position": "right",
+        "welcome_message": "Halo! Ada yang bisa saya bantu hari ini?",
+        "placeholder": "Tanyakan data, dokumen, atau SOP...",
+        "quick_prompts": [
+            "Tampilkan 3 PO terbaru",
+            "Tampilkan 3 PR pending",
+            "Cek sisa stok barang",
+        ],
+    }
+
+
+def _parse_widget_config(raw_json: str | None, project_name: str = "My AI Assistant") -> dict:
+    cfg = _default_widget_config(project_name)
+    if raw_json:
+        try:
+            loaded = json.loads(raw_json)
+            if isinstance(loaded, dict):
+                for k in cfg:
+                    if k in loaded and loaded[k] is not None:
+                        cfg[k] = loaded[k]
+        except Exception:
+            pass
+    if not isinstance(cfg.get("quick_prompts"), list):
+        cfg["quick_prompts"] = []
+    cfg["quick_prompts"] = [str(p).strip() for p in cfg["quick_prompts"] if str(p).strip()][:10]
+    return cfg
+
+
 def _mask_dsn(dsn: str | None) -> str | None:
     if not dsn:
         return None
@@ -418,7 +468,7 @@ async def chat(
             "temperature": payload.temperature,
             "stream": False,
         }
-        if "qwen3" in settings.llm_model.lower() and "qwen3.5" not in settings.llm_model.lower():
+        if "qwen3" in settings.llm_model.lower():
             body["reasoning_effort"] = "none"
         try:
             resp = await app.state.http_client.post(endpoint, json=body, headers=headers)
@@ -549,7 +599,7 @@ async def chat_stream(
                     "temperature": payload.temperature,
                     "stream": True,
                 }
-                if "qwen3" in settings.llm_model.lower() and "qwen3.5" not in settings.llm_model.lower():
+                if "qwen3" in settings.llm_model.lower():
                     body["reasoning_effort"] = "none"
                 chunks: list[str] = []
                 async with app.state.http_client.stream("POST", endpoint, json=body, headers=headers) as resp:
@@ -608,20 +658,109 @@ async def chat_stream(
     )
 
 
+@app.get("/v1/widget/config")
+def get_public_widget_config(project: dict = Depends(get_project_by_key)) -> dict:
+    """Return customized floating widget UI/UX config for the authenticated client project."""
+    return _parse_widget_config(project.get("widget_config"), project.get("name") or "My AI Assistant")
+
+
+@app.post("/v1/general/chat/stream")
+async def general_chat_stream(payload: ChatRequest) -> StreamingResponse:
+    """General-purpose AI chat (ChatGPT/Gemini style) completely isolated from client projects/DB."""
+    messages = [{"role": m.role, "content": m.content} for m in payload.messages if m.role in ("user", "assistant")]
+    system_msg = {
+        "role": "system",
+        "content": (
+            "Kamu adalah asisten AI umum yang cerdas, ramah, dan membantu untuk berbagai topik "
+            "(penulisan, coding, analisis, brainstorming, dan tanya jawab umum). "
+            "Jawablah dalam bahasa yang sama dengan pengguna secara jelas dan terstruktur."
+        ),
+    }
+    endpoint = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
+
+    async def event_gen():
+        yield _sse_event("status", {"text": "Menyusun jawaban..."})
+        body: dict = {
+            "model": settings.llm_model,
+            "messages": [system_msg, *messages],
+            "temperature": payload.temperature,
+            "stream": True,
+        }
+        if "qwen3" in settings.llm_model.lower():
+            body["reasoning_effort"] = "none"
+
+        full_chunks: list[str] = []
+        try:
+            async with app.state.http_client.stream("POST", endpoint, json=body, headers=headers) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if raw == "[DONE]":
+                        break
+                    try:
+                        chunk_obj = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = ((chunk_obj.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                    if delta:
+                        full_chunks.append(delta)
+                        yield _sse_event("delta", {"text": delta})
+        except httpx.HTTPError as exc:
+            yield _sse_event("error", {"detail": f"LLM backend error: {exc}"})
+            return
+
+        yield _sse_event("done", {"reply": "".join(full_chunks), "model": settings.llm_model})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.get("/admin/projects", dependencies=[Depends(require_admin)])
 def list_projects() -> list[dict]:
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, name, api_key, system_prompt, db_dsn, monthly_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
+                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, monthly_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
             )
             rows = cur.fetchall()
     result = []
     for r in rows:
         item = dict(r)
         item["db_dsn"] = _mask_dsn(item.get("db_dsn"))
+        item["widget_config"] = _parse_widget_config(item.get("widget_config"), item.get("name") or "My AI Assistant")
         result.append(item)
     return result
+
+
+@app.put("/admin/projects/{project_id}/widget-config", dependencies=[Depends(require_admin)])
+def update_project_widget_config(project_id: int, payload: WidgetConfigRequest) -> dict:
+    clean_cfg = {
+        "title": payload.title.strip(),
+        "subtitle": payload.subtitle.strip(),
+        "theme": payload.theme.strip() or "emerald",
+        "primary_color": payload.primary_color.strip() or "#064e3b",
+        "accent_color": payload.accent_color.strip() or "#10b981",
+        "position": payload.position,
+        "welcome_message": payload.welcome_message.strip(),
+        "placeholder": payload.placeholder.strip() or "Tanyakan sesuatu...",
+        "quick_prompts": [p.strip() for p in payload.quick_prompts if p.strip()][:10],
+    }
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE projects SET widget_config = %s WHERE id = %s",
+                (json.dumps(clean_cfg, ensure_ascii=False), project_id),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Project not found")
+        conn.commit()
+    return {"id": project_id, "widget_config": clean_cfg}
 
 
 @app.post("/admin/projects/{project_id}/rotate-key", dependencies=[Depends(require_admin)])
@@ -834,6 +973,11 @@ def serve_widget() -> FileResponse:
 
 
 @app.get("/")
+def serve_chat() -> FileResponse:
+    return FileResponse(WIDGET_DIR / "chat.html", media_type="text/html")
+
+
+@app.get("/demo")
 def serve_demo() -> FileResponse:
     return FileResponse(WIDGET_DIR / "demo.html", media_type="text/html")
 
@@ -976,7 +1120,7 @@ async def gemini_generate_content_proxy(
         "max_tokens": int(gen_cfg.get("maxOutputTokens", 2048)),
         "stream": False,
     }
-    if "qwen3" in settings.llm_model.lower() and "qwen3.5" not in settings.llm_model.lower():
+    if "qwen3" in settings.llm_model.lower():
         oai_payload["reasoning_effort"] = "none"
     if tools:
         oai_payload["tools"] = tools

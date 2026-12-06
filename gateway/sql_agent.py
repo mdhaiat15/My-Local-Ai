@@ -236,7 +236,7 @@ def _extract_sql_json(text: str) -> str | None:
 
 
 def _apply_model_opts(payload: dict[str, Any], llm_model: str) -> dict[str, Any]:
-    if "qwen3" in llm_model.lower() and "qwen3.5" not in llm_model.lower():
+    if "qwen3" in llm_model.lower():
         payload["reasoning_effort"] = "none"
     return payload
 

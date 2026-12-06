@@ -4,21 +4,22 @@ Dokumen ini merangkum rencana bertahap pengembangan `My AI` di `/Users/haiat/ker
 
 ---
 
-## Status Fondasi Saat Ini (Sudah Jalan — Update 30 Nov 2026)
-* **Otak AI:** Ollama (`qwen3:8b` dengan `reasoning_effort: "none"` + `qwen2.5:3b` untuk mode cepat + `nomic-embed-text` untuk embedding, *standby* `24h`) — switchable ke server perusahaan (`103.152.141.126:8080` / `vLLM`) via `.env`.
-* **Gateway & SQL Agent:** `gateway/app.py` + `gateway/sql_agent.py` (PostgreSQL `READ-ONLY`, `has_column_privilege`, `temperature: 0.0`, SOP guard, `LIMIT 3` default / `LIMIT 10` hard cap, auto-retry 1×, sanitasi ID/kolom sensitif, dan **Self-Learning Query Memory** di `learned_queries`).
-* **Semantic RAG & AI Doc Verifier:** `gateway/rag.py` (`pypdf`, upload `.pdf`/`.txt`/`.md`/`.html`, verifikasi AI + blokir kebocoran password/secret, pencarian vector *cosine similarity*).
-* **Admin Console (`/admin`):** `gateway/admin.html` (sidebar responsif: `Overview`, `Projek & Klien`, `Knowledge Base`, `Integrasi & API`, auto-refresh *live* 5 detik, Edit & Rotate Key, mask `db_dsn`).
-* **Database Internal:** MySQL 8.0 (`myai-mysql`, database `my_ai`: tabel `projects`, `usage_logs`, `knowledge_chunks`, `learned_queries`).
-* **Widget:** `widget/widget.js` (tema global, card *expand/collapse*, list `<ol>`/`<ul>`, status badge, tombol Salin, *daily-reset* `localStorage`).
+## Status Selesai (Update 5 Des 2026)
+* [x] **Gateway & SQL Agent (`gateway/app.py`, `gateway/sql_agent.py`):** PostgreSQL `READ-ONLY` (`ai_readonly`), auto-deteksi relasi `Foreign Key` + inferensi `*_id`, ringkasan 12 tabel + `cols[:35]`, auto-split pencarian multi-kata (`_split_multiword_ilike`), `temperature: 0.0`, SOP guard, sanitasi ID/kolom sensitif, dan **Direct SQL Cache (`learned_queries`)** + **Answer Cache (TTL 120s)**.
+* [x] **Streaming SSE (`POST /v1/chat/stream` + `widget/widget.js`):** Status progres instan + aliran token kata demi kata, *Data Card* dengan badge header, *Step Card* bernomor, *Context Bar*, *Quick Prompts* geser, dan dukungan **Mode Proxy Backend (`data-chat-url`)**.
+* [x] **RAG & Knowledge Templates (`gateway/rag.py`, `gateway/templates_kb.py`):** Upload `.pdf`, `.docx`, `.txt`, `.md`, `.html`, AI Document Verifier anti-bocor secret, plus 3 template klien (`.md` ERP, `.docx` TiketKita, `.pdf` TokoLaris) di `/admin`.
+* [x] **Keamanan & Kuota:** Auth `/v1beta` dikunci wajib API key (`401`), query `usage_logs` terindeks penuh, dan kuota token dibebaskan sementara (`enforce_token_limit: False`).
+* [x] **Server Windows 24 Jam (`D-SHARINGPRO` / `100.72.146.3`):** Tailscale + OpenSSH aktif, `llama-server` (`Qwen3.5-4B-Q4_K_M` di `:8080`), MariaDB (`MyAIMariaDB`, data `my_ai` termigrasi: 3 projek, 134 chunks, 29 *learned queries*), dan `MyAIGateway` (`:8000`) berjalan native tanpa Docker Desktop.
 
 ---
 
-## Yang Tersisa untuk Fase Berikutnya
-* **Streaming Jawaban (`SSE`):** `POST /v1/chat/stream` agar kata pertama muncul ~1 detik.
-* **Keamanan Widget / Opsi Tertutup:** `allowed_origins` + rate limit per IP (atau proxy backend-to-backend untuk ERP tertutup).
-* **Multi-Database Klien:** Tambah dukungan `mysql://` (`pymysql`) di `gateway/sql_agent.py`.
-* **Paket Enterprise:** Channel WhatsApp/Telegram (`gateway/channels.py`) & *HTTP Action* dengan konfirmasi user.
+## Task Berikutnya (Antrean Upgrade)
+* [ ] **Tuning GPU Windows (Opsional nanti):** Naikkan `--gpu-layers` `llama-server` di `D-SHARINGPRO` dari `20` ke `~28–32` (memakai sisa ~2,4 GB VRAM GTX 1660 Ti) + atur **Never Sleep** & Auto-Start `llama-server` + `cloudflared` di Windows.
+* [ ] **Otomasi Onboarding Klien (`/admin`):** Tombol *Test Koneksi DB*, *Auto-Scan Schema* (hapus sisa `core` TPD di `sql_agent.py`), *Generator Script `ai_readonly`*, dan *Auto-Build System Prompt*.
+* [ ] **Keamanan & Config ala Mailtrap:** Login Admin (`admin_users` username/password), Rate Limit per IP, `allowed_origins` (Domain Whitelist), copy config `.env` di `/admin`, dan auto-cleanup `learned_queries`.
+* [ ] **Channel Telegram Bot:** Webhook Telegram per projek klien (kuota tetap bebas).
+* [ ] **Perluasan Sumber Data:** Multi-DB (`mysql://`, `mssql://`) di `sql_agent.py` dan upload `.xlsx`/`.csv` di `rag.py`.
+* [ ] **Push ke GitHub Pribadi:** Tambahkan remote GitHub pribadi & push 3 branch (`staging` default, `development`, `production`).
 
 ---
 

@@ -68,7 +68,7 @@ async def verify_document_with_ai(
         "max_tokens": 180,
         "stream": False,
     }
-    if "qwen3" in llm_model.lower() and "qwen3.5" not in llm_model.lower():
+    if "qwen3" in llm_model.lower():
         payload["reasoning_effort"] = "none"
 
     try:
