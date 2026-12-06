@@ -509,15 +509,18 @@
         <h3 id="widget-modal-title">Kustomisasi Widget Fly</h3>
         <button id="widget-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Tutup">✕</button>
       </div>
-      <div id="widget-preview-bar" style="padding:12px 14px;border-radius:12px;color:#fff;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;">
+      <div id="widget-preview-bar" style="padding:12px 14px;border-radius:12px;color:#fff;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
         <div>
           <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px;">
             <span id="w-prev-title">My AI Assistant</span>
-            <span style="font-size:9px;padding:2px 6px;border-radius:999px;background:rgba(16,185,129,.25);border:1px solid rgba(110,231,183,.4);">ONLINE</span>
+            <span id="w-prev-pill" style="font-size:9px;padding:2px 6px;border-radius:999px;background:rgba(16,185,129,.22);border:1px solid rgba(110,231,183,.45);">ONLINE</span>
           </div>
           <div id="w-prev-sub" style="font-size:11px;opacity:.8;">Smart Data &amp; Knowledge Copilot</div>
         </div>
-        <span style="font-size:11px;opacity:.8;">Live Preview</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span id="w-prev-chip" style="font-size:10px;background:#fff;color:#0f172a;padding:3px 8px;border-radius:8px;border:1px solid #10b981;font-weight:600;">⚡ Quick Prompt</span>
+          <span id="w-prev-btn" style="width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:#fff;">➤</span>
+        </div>
       </div>
       <form id="widget-form">
         <input id="w-project-id" type="hidden" />
@@ -537,7 +540,7 @@
               <option value="indigo">Midnight Indigo</option>
               <option value="ocean">Ocean Blue</option>
               <option value="slate">Executive Slate</option>
-              <option value="custom">Custom Hex</option>
+              <option value="custom">Custom Color (Pilih Sendiri)</option>
             </select>
           </div>
           <div class="field">
@@ -548,13 +551,23 @@
             </select>
           </div>
           <div class="field">
-            <label for="w-primary">Warna Primer (Hex)</label>
-            <input id="w-primary" type="text" placeholder="#064e3b" />
+            <label for="w-primary">Warna Primer</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="w-primary-picker" type="color" value="#064e3b" style="width:40px;height:36px;padding:2px;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;background:#fff;flex-shrink:0;" />
+              <input id="w-primary" type="text" placeholder="#064e3b" />
+            </div>
           </div>
           <div class="field">
-            <label for="w-accent">Warna Aksen (Hex)</label>
-            <input id="w-accent" type="text" placeholder="#10b981" />
+            <label for="w-accent">Warna Aksen</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="w-accent-picker" type="color" value="#10b981" style="width:40px;height:36px;padding:2px;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;background:#fff;flex-shrink:0;" />
+              <input id="w-accent" type="text" placeholder="#10b981" />
+            </div>
           </div>
+        </div>
+        <div class="field" style="margin-top:2px;">
+          <label>Palet Warna Cepat (Klik untuk terapkan)</label>
+          <div id="w-palette" style="display:flex;gap:8px;flex-wrap:wrap;padding-top:2px;"></div>
         </div>
         <div class="field">
           <label for="w-welcome">Pesan Pembuka (Welcome Message)</label>
@@ -885,29 +898,77 @@
       ocean: { primary: "#0c4a6e", accent: "#0ea5e9" },
       slate: { primary: "#0f172a", accent: "#64748b" },
     };
+    const W_SWATCHES = [
+      { label: "Emerald", primary: "#064e3b", accent: "#10b981" },
+      { label: "Indigo", primary: "#312e81", accent: "#6366f1" },
+      { label: "Ocean", primary: "#0c4a6e", accent: "#0ea5e9" },
+      { label: "Teal", primary: "#134e4a", accent: "#14b8a6" },
+      { label: "Violet", primary: "#4c1d95", accent: "#8b5cf6" },
+      { label: "Crimson", primary: "#7f1d1d", accent: "#ef4444" },
+      { label: "Amber", primary: "#78350f", accent: "#f59e0b" },
+      { label: "Charcoal", primary: "#18181b", accent: "#71717a" },
+    ];
+
+    function isValidHex(v) {
+      return /^#[0-9a-fA-F]{6}$/.test(v);
+    }
+
+    function renderPalette() {
+      const wrap = document.getElementById("w-palette");
+      wrap.innerHTML = "";
+      W_SWATCHES.forEach((sw) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.title = `${sw.label} (${sw.primary} / ${sw.accent})`;
+        btn.style.cssText = `width:32px;height:32px;border-radius:9px;border:2px solid #e2e8f0;cursor:pointer;padding:0;background:linear-gradient(135deg, ${sw.primary} 55%, ${sw.accent} 55%);transition:transform .12s;`;
+        btn.onmouseenter = () => (btn.style.transform = "scale(1.1)");
+        btn.onmouseleave = () => (btn.style.transform = "scale(1)");
+        btn.onclick = () => {
+          document.getElementById("w-theme").value = "custom";
+          document.getElementById("w-primary").value = sw.primary;
+          document.getElementById("w-primary-picker").value = sw.primary;
+          document.getElementById("w-accent").value = sw.accent;
+          document.getElementById("w-accent-picker").value = sw.accent;
+          updateWidgetPreview();
+        };
+        wrap.appendChild(btn);
+      });
+    }
 
     function updateWidgetPreview() {
       const theme = document.getElementById("w-theme").value;
       const preset = W_PRESETS[theme];
-      const primary = theme === "custom" ? document.getElementById("w-primary").value.trim() : (preset ? preset.primary : "#064e3b");
-      document.getElementById("widget-preview-bar").style.background = `linear-gradient(135deg, ${primary || "#064e3b"} 0%, #0f172a 100%)`;
+      const primary = theme === "custom" ? document.getElementById("w-primary").value.trim() : (preset ? preset.primary : document.getElementById("w-primary").value.trim());
+      const accent = theme === "custom" ? document.getElementById("w-accent").value.trim() : (preset ? preset.accent : document.getElementById("w-accent").value.trim());
+      const safePrimary = primary || "#064e3b";
+      const safeAccent = accent || "#10b981";
+      document.getElementById("widget-preview-bar").style.background = `linear-gradient(135deg, ${safePrimary} 0%, #0f172a 100%)`;
+      document.getElementById("w-prev-pill").style.borderColor = safeAccent;
+      document.getElementById("w-prev-pill").style.color = safeAccent;
+      document.getElementById("w-prev-chip").style.borderColor = safeAccent;
+      document.getElementById("w-prev-btn").style.background = `linear-gradient(135deg, ${safePrimary} 0%, ${safeAccent} 100%)`;
       document.getElementById("w-prev-title").textContent = document.getElementById("w-title").value || "My AI Assistant";
       document.getElementById("w-prev-sub").textContent = document.getElementById("w-subtitle").value || "";
     }
 
     function openWidgetModal(project) {
       const cfg = project.widget_config || {};
+      const pCol = cfg.primary_color || "#064e3b";
+      const aCol = cfg.accent_color || "#10b981";
       document.getElementById("widget-modal-title").textContent = `Kustomisasi Widget: ${project.name}`;
       document.getElementById("w-project-id").value = project.id;
       document.getElementById("w-title").value = cfg.title || project.name || "";
       document.getElementById("w-subtitle").value = cfg.subtitle || "";
       document.getElementById("w-theme").value = cfg.theme || "emerald";
       document.getElementById("w-position").value = cfg.position || "right";
-      document.getElementById("w-primary").value = cfg.primary_color || "#064e3b";
-      document.getElementById("w-accent").value = cfg.accent_color || "#10b981";
+      document.getElementById("w-primary").value = pCol;
+      if (isValidHex(pCol)) document.getElementById("w-primary-picker").value = pCol;
+      document.getElementById("w-accent").value = aCol;
+      if (isValidHex(aCol)) document.getElementById("w-accent-picker").value = aCol;
       document.getElementById("w-welcome").value = cfg.welcome_message || "";
       document.getElementById("w-placeholder").value = cfg.placeholder || "";
       document.getElementById("w-prompts").value = (cfg.quick_prompts || []).join("\n");
+      renderPalette();
       updateWidgetPreview();
       widgetModal.classList.remove("hidden");
     }
@@ -918,11 +979,33 @@
       const p = W_PRESETS[e.target.value];
       if (p) {
         document.getElementById("w-primary").value = p.primary;
+        document.getElementById("w-primary-picker").value = p.primary;
         document.getElementById("w-accent").value = p.accent;
+        document.getElementById("w-accent-picker").value = p.accent;
       }
       updateWidgetPreview();
     });
-    ["w-title", "w-subtitle", "w-primary"].forEach((id) => {
+    document.getElementById("w-primary-picker").addEventListener("input", (e) => {
+      document.getElementById("w-theme").value = "custom";
+      document.getElementById("w-primary").value = e.target.value;
+      updateWidgetPreview();
+    });
+    document.getElementById("w-accent-picker").addEventListener("input", (e) => {
+      document.getElementById("w-theme").value = "custom";
+      document.getElementById("w-accent").value = e.target.value;
+      updateWidgetPreview();
+    });
+    document.getElementById("w-primary").addEventListener("input", (e) => {
+      document.getElementById("w-theme").value = "custom";
+      if (isValidHex(e.target.value.trim())) document.getElementById("w-primary-picker").value = e.target.value.trim();
+      updateWidgetPreview();
+    });
+    document.getElementById("w-accent").addEventListener("input", (e) => {
+      document.getElementById("w-theme").value = "custom";
+      if (isValidHex(e.target.value.trim())) document.getElementById("w-accent-picker").value = e.target.value.trim();
+      updateWidgetPreview();
+    });
+    ["w-title", "w-subtitle"].forEach((id) => {
       document.getElementById(id).addEventListener("input", updateWidgetPreview);
     });
     document.getElementById("widget-form").addEventListener("submit", async (e) => {
