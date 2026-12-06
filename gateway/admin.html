@@ -835,7 +835,14 @@
       }
       const copyBtn = e.target.closest("[data-copy]");
       if (copyBtn) {
-        await navigator.clipboard.writeText(copyBtn.getAttribute("data-copy"));
+        const txt = copyBtn.getAttribute("data-copy");
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(txt);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+        }
         showToast("Snippet widget disalin ke clipboard");
         return;
       }
@@ -925,23 +932,27 @@
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
-      await api(`/admin/projects/${pid}/widget-config`, {
-        method: "PUT",
-        body: JSON.stringify({
-          title: document.getElementById("w-title").value.trim(),
-          subtitle: document.getElementById("w-subtitle").value.trim(),
-          theme: document.getElementById("w-theme").value,
-          position: document.getElementById("w-position").value,
-          primary_color: document.getElementById("w-primary").value.trim(),
-          accent_color: document.getElementById("w-accent").value.trim(),
-          welcome_message: document.getElementById("w-welcome").value.trim(),
-          placeholder: document.getElementById("w-placeholder").value.trim(),
-          quick_prompts: prompts,
-        }),
-      });
-      widgetModal.classList.add("hidden");
-      showToast("Tampilan widget berhasil disimpan!");
-      loadAll();
+      try {
+        await api(`/admin/projects/${pid}/widget-config`, {
+          method: "PUT",
+          body: JSON.stringify({
+            title: document.getElementById("w-title").value.trim(),
+            subtitle: document.getElementById("w-subtitle").value.trim(),
+            theme: document.getElementById("w-theme").value,
+            position: document.getElementById("w-position").value,
+            primary_color: document.getElementById("w-primary").value.trim(),
+            accent_color: document.getElementById("w-accent").value.trim(),
+            welcome_message: document.getElementById("w-welcome").value.trim(),
+            placeholder: document.getElementById("w-placeholder").value.trim(),
+            quick_prompts: prompts,
+          }),
+        });
+        widgetModal.classList.add("hidden");
+        showToast("Tampilan widget berhasil disimpan!");
+        loadAll();
+      } catch (err) {
+        showToast(err.message || "Gagal menyimpan tampilan widget");
+      }
     });
     async function loadKbList(pid) {
       const rows = await api(`/admin/projects/${pid}/knowledge`);

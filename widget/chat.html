@@ -458,7 +458,14 @@
     copyBtn.className = "copy-btn";
     copyBtn.textContent = "Salin";
     copyBtn.onclick = async () => {
-      await navigator.clipboard.writeText(rawText || "");
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(rawText || "");
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = rawText || "";
+        ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+      }
       copyBtn.textContent = "Tersalin";
       setTimeout(() => (copyBtn.textContent = "Salin"), 1500);
     };

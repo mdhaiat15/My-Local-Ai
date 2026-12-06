@@ -49,6 +49,21 @@
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
 
+  async function copyText(str) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(str);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = str;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+
   function formatReplyHtml(md) {
     let text = String(md || "").replace(/\r\n/g, "\n");
     const codeBlocks = [];
@@ -220,7 +235,7 @@
       bottom: 80px;
       right: 0;
       width: 440px;
-      max-width: calc(100vw - 28px);
+      max-width: calc(100vw - 48px);
       height: 640px;
       max-height: calc(100vh - 120px);
       background: #ffffff;
@@ -830,28 +845,36 @@
       chip.type = "button";
       chip.className = "myai-chip";
       chip.textContent = p;
-      chip.onclick = () => sendMessage(p);
+      chip.onclick = () => {
+        if (hasDragged) return;
+        sendMessage(p);
+      };
       qpScroll.appendChild(chip);
     });
   }
 
-  // Drag-to-scroll on Quick Prompts carousel
-  let isDragging = false, startX = 0, scrollLeftStart = 0;
+  // Drag-to-scroll on Quick Prompts carousel (only engage after 6px drag so normal clicks work)
+  let isDragging = false, hasDragged = false, startX = 0, scrollLeftStart = 0;
   qpScroll.addEventListener("mousedown", (e) => {
     isDragging = true;
+    hasDragged = false;
     startX = e.pageX - qpScroll.offsetLeft;
     scrollLeftStart = qpScroll.scrollLeft;
-    qpScroll.classList.add("is-dragging");
   });
   window.addEventListener("mouseup", () => {
     isDragging = false;
     qpScroll.classList.remove("is-dragging");
+    setTimeout(() => { hasDragged = false; }, 0);
   });
   qpScroll.addEventListener("mousemove", (e) => {
     if (!isDragging) return;
-    e.preventDefault();
     const x = e.pageX - qpScroll.offsetLeft;
-    qpScroll.scrollLeft = scrollLeftStart - (x - startX) * 1.4;
+    if (Math.abs(x - startX) > 6) {
+      hasDragged = true;
+      qpScroll.classList.add("is-dragging");
+      e.preventDefault();
+      qpScroll.scrollLeft = scrollLeftStart - (x - startX) * 1.4;
+    }
   });
 
   function loadHistory() {
@@ -890,7 +913,7 @@
         cbtn.className = "myai-copy-btn";
         cbtn.textContent = "Salin";
         cbtn.onclick = async () => {
-          await navigator.clipboard.writeText(rawCopyText);
+          await copyText(rawCopyText);
           cbtn.textContent = "Tersalin";
           setTimeout(() => (cbtn.textContent = "Salin"), 1400);
         };
@@ -998,7 +1021,8 @@
             if (!line) { currentEvent = "message"; continue; }
             if (line.startsWith("event:")) currentEvent = line.slice(6).trim();
             else if (line.startsWith("data:")) {
-              const payload = JSON.parse(line.slice(5).trim() || "{}");
+              let payload = {};
+              try { payload = JSON.parse(line.slice(5).trim() || "{}"); } catch { continue; }
               if (currentEvent === "status" && !streamedText) {
                 typingTextEl.textContent = payload.text || "Memproses data...";
               } else if (currentEvent === "delta" && payload.text) {
@@ -1035,7 +1059,7 @@
         cbtn.className = "myai-copy-btn";
         cbtn.textContent = "Salin";
         cbtn.onclick = async () => {
-          await navigator.clipboard.writeText(finalReply);
+          await copyText(finalReply);
           cbtn.textContent = "Tersalin";
           setTimeout(() => (cbtn.textContent = "Salin"), 1400);
         };
