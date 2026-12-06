@@ -150,104 +150,124 @@
     /* FAB */
     #myai-fab {
       position: relative;
-      width: 58px;
-      height: 58px;
-      border-radius: 18px;
+      width: 60px;
+      height: 60px;
+      border-radius: 20px !important;
       background: linear-gradient(135deg, var(--myai-primary) 0%, var(--myai-dark) 100%);
       color: #ffffff;
-      border: 1px solid rgba(255,255,255,0.25);
-      box-shadow: 0 12px 28px -4px rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      box-shadow: 0 12px 30px -4px rgba(6, 78, 59, 0.45), 0 4px 12px rgba(15, 23, 42, 0.3);
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease;
-      outline: none;
+      padding: 0 !important;
+      transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s ease;
+      outline: none !important;
     }
     #myai-fab:hover {
-      transform: translateY(-3px) scale(1.04);
-      box-shadow: 0 16px 34px -4px rgba(15, 23, 42, 0.55);
+      transform: translateY(-3px) scale(1.05);
+      box-shadow: 0 16px 36px -4px rgba(16, 185, 129, 0.5), 0 6px 16px rgba(15, 23, 42, 0.4);
     }
     #myai-fab::after {
       content: "";
       position: absolute;
       inset: -3px;
-      border-radius: 21px;
+      border-radius: 23px;
       border: 1.5px solid var(--myai-accent);
-      opacity: 0.45;
+      opacity: 0.55;
       pointer-events: none;
       animation: myaiPulse 3s infinite ease-in-out;
     }
+    .myai-fab-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #10b981;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 8px #10b981;
+    }
     @keyframes myaiPulse {
-      0%, 100% { opacity: 0.25; transform: scale(1); }
-      50% { opacity: 0.65; transform: scale(1.03); }
+      0% { opacity: 0.7; transform: scale(0.98); }
+      50% { opacity: 0; transform: scale(1.14); }
+      100% { opacity: 0.7; transform: scale(0.98); }
     }
 
     /* Panel */
     #myai-panel {
       position: fixed;
-      bottom: 92px;
+      bottom: 94px;
       right: 22px;
-      width: 400px;
+      width: 440px;
       max-width: calc(100vw - 28px);
-      height: 600px;
-      max-height: calc(100vh - 116px);
+      height: 640px;
+      max-height: calc(100vh - 118px);
       background: #ffffff;
-      border-radius: 18px;
-      border: 1px solid #e2e8f0;
-      box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.35);
+      border-radius: 20px !important;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      box-shadow: 0 25px 60px -15px rgba(15, 23, 42, 0.35), 0 0 0 1px rgba(15, 23, 42, 0.06);
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      transition: opacity 0.2s ease, transform 0.2s ease;
+      transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     }
     #myai-widget-root.myai-pos-left #myai-panel { right: auto; left: 22px; }
     #myai-panel.myai-hidden {
       opacity: 0;
-      transform: translateY(12px) scale(0.97);
+      transform: translateY(18px) scale(0.92);
       pointer-events: none;
     }
 
     /* Header */
     .myai-header {
       background: linear-gradient(135deg, var(--myai-primary) 0%, var(--myai-dark) 100%);
-      color: #ffffff;
-      padding: 13px 15px;
+      color: #f8fafc;
+      padding: 16px 20px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
       flex-shrink: 0;
     }
-    .myai-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .myai-header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .myai-logo {
-      width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
-      background: rgba(255,255,255,0.14);
-      border: 1px solid rgba(255,255,255,0.22);
+      width: 38px; height: 38px; border-radius: 12px !important; flex-shrink: 0;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(52, 211, 153, 0.35);
       display: flex; align-items: center; justify-content: center;
-      color: #ffffff;
+      color: #ffffff; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
     }
     .myai-title-wrap { min-width: 0; }
-    .myai-title-row { display: flex; align-items: center; gap: 7px; }
+    .myai-title-row { display: flex; align-items: center; gap: 8px; }
     .myai-title {
-      font-size: 14.5px; font-weight: 700; color: #ffffff;
+      font-size: 15px; font-weight: 700; color: #ffffff; letter-spacing: -0.01em;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .myai-online-pill {
-      font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em;
-      padding: 2px 6px; border-radius: 999px;
-      background: rgba(16, 185, 129, 0.22);
-      color: #6ee7b7; border: 1px solid rgba(110, 231, 183, 0.35);
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 9px; font-weight: 700; letter-spacing: 0.04em;
+      padding: 2px 7px; border-radius: 10px !important;
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3);
       flex-shrink: 0;
     }
+    .myai-online-pill::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%; background: #10b981;
+      box-shadow: 0 0 6px #10b981;
+    }
     .myai-subtitle {
-      font-size: 11.5px; color: rgba(255,255,255,0.75);
+      font-size: 11.5px; color: rgba(255,255,255,0.72);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .myai-header-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .myai-header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .myai-hbtn {
-      width: 30px; height: 30px; border-radius: 8px;
-      background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.14);
+      width: 32px; height: 32px; border-radius: 9px !important; padding: 0 !important;
+      background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.14);
       color: #ffffff; cursor: pointer; display: flex; align-items: center; justify-content: center;
       font-size: 14px; transition: background 0.15s;
     }
@@ -281,17 +301,18 @@
     }
     .myai-qp-scroll::-webkit-scrollbar { display: none; }
     .myai-qp-chip {
-      flex-shrink: 0; background: #f8fafc; border: 1px solid #cbd5e1;
-      color: #0f172a; border-radius: 999px; padding: 5px 11px;
-      font-size: 11.5px; font-weight: 500; cursor: pointer;
+      flex-shrink: 0; background: #ffffff; border: 1px solid #e2e8f0;
+      color: #0f172a; border-radius: 10px !important; padding: 7px 12px !important;
+      font-size: 12px !important; font-weight: 500; cursor: pointer;
+      box-shadow: 0 1px 2px rgba(15,23,42,0.04);
       transition: all 0.15s; white-space: nowrap;
     }
     .myai-qp-chip:hover {
       border-color: var(--myai-accent); background: #ecfdf5; color: var(--myai-primary);
     }
     .myai-qp-arrow {
-      width: 24px; height: 24px; border-radius: 50%; border: 1px solid #cbd5e1;
-      background: #ffffff; color: #334155; cursor: pointer; font-size: 12px;
+      width: 24px; height: 24px; border-radius: 50% !important; border: 1px solid #cbd5e1;
+      background: #ffffff; color: #334155; cursor: pointer; font-size: 12px; padding: 0 !important;
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
     .myai-qp-arrow:hover { background: #f1f5f9; }
@@ -358,15 +379,15 @@
       display: flex; gap: 8px; align-items: flex-end; flex-shrink: 0;
     }
     .myai-input {
-      flex: 1; border: 1px solid #cbd5e1; border-radius: 11px;
-      padding: 8px 11px; font-family: inherit; font-size: 13px; color: #0f172a;
-      resize: none; max-height: 96px; min-height: 36px; outline: none; background: #f8fafc;
+      flex: 1; border: 1px solid #cbd5e1 !important; border-radius: 12px !important;
+      padding: 9px 12px !important; font-family: inherit !important; font-size: 13px !important; color: #0f172a !important;
+      resize: none; max-height: 96px; min-height: 38px; outline: none !important; background: #f8fafc !important;
     }
-    .myai-input:focus { border-color: var(--myai-accent); background: #ffffff; }
+    .myai-input:focus { border-color: var(--myai-accent) !important; background: #ffffff !important; }
     .myai-send {
-      width: 36px; height: 36px; border-radius: 10px; border: none;
-      background: linear-gradient(135deg, var(--myai-primary) 0%, var(--myai-accent) 100%);
-      color: #ffffff; font-size: 15px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+      width: 38px; height: 38px; border-radius: 11px !important; border: none !important; padding: 0 !important;
+      background: linear-gradient(135deg, var(--myai-primary) 0%, var(--myai-accent) 100%) !important;
+      color: #ffffff !important; font-size: 15px; font-weight: 700; cursor: pointer; flex-shrink: 0;
       display: flex; align-items: center; justify-content: center;
     }
     .myai-send:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -424,6 +445,7 @@
       <div class="myai-footer-note" id="myai-footer"></div>
     </div>
     <button id="myai-fab" type="button" aria-label="Buka Chat AI">
+      <span class="myai-fab-dot"></span>
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/>
       </svg>

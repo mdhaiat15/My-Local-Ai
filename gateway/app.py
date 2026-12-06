@@ -969,7 +969,11 @@ def usage_summary() -> list[dict]:
 
 @app.get("/widget.js")
 def serve_widget() -> FileResponse:
-    return FileResponse(WIDGET_DIR / "widget.js", media_type="application/javascript")
+    return FileResponse(
+        WIDGET_DIR / "widget.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/")
