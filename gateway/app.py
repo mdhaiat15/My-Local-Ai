@@ -362,7 +362,7 @@ def _parse_widget_config(raw_json: str | None, project_name: str = "My AI Assist
             pass
     if not isinstance(cfg.get("quick_prompts"), list):
         cfg["quick_prompts"] = []
-    cfg["quick_prompts"] = [str(p).strip() for p in cfg["quick_prompts"] if str(p).strip()][:10]
+    cfg["quick_prompts"] = [str(p).strip() for p in cfg["quick_prompts"] if str(p).strip()][:20]
     return cfg
 
 
@@ -809,7 +809,7 @@ def update_project_widget_config(project_id: int, payload: WidgetConfigRequest) 
         "position": payload.position,
         "welcome_message": payload.welcome_message.strip(),
         "placeholder": payload.placeholder.strip() or "Tanyakan sesuatu...",
-        "quick_prompts": [p.strip() for p in payload.quick_prompts if p.strip()][:10],
+        "quick_prompts": [p.strip() for p in payload.quick_prompts if p.strip()][:20],
     }
     with get_db() as conn:
         with conn.cursor() as cur:
