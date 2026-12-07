@@ -8,31 +8,41 @@ Dokumen ini menjelaskan arsitektur, file yang terlibat, dan langkah step-by-step
 
 ```text
 [Browser / Web Klien]
-   └── <script src="http://SERVER_MY_AI:8000/widget.js" data-api-key="proj_xxx">
-          │
-          ▼  (POST /v1/chat + X-API-Key)
+   └── <script src="http://SERVER_MY_AI:8080/widget.js" data-api-key="proj_xxx">
+          ├── GET  /v1/widget/config   (ambil warna, judul, & Quick Prompts dari Admin)
+          ├── POST /v1/chat/stream     (SSE streaming + X-API-Key)
+          └── POST /v1/feedback        (kirim 👍 / 👎 user ke Admin)
+                 │
+                 ▼
 [Server My AI — gateway/app.py]
-   ├── Cek API Key & Kuota Token (SQLite: gateway/chatbot.db)
-   ├── Jika projek punya db_dsn ──► [gateway/sql_agent.py (rencana Phase 2)]
-   │                                    ├── Baca skema tabel (information_schema)
-   │                                    ├── Minta Qwen buat SQL SELECT
+   ├── Cek API Key, Kuota Token, RAG (knowledge_chunks), & Memori SQL (learned_queries) di MySQL/MariaDB
+   ├── Jika projek punya db_dsn ──► [gateway/sql_agent.py]
+   │                                    ├── Direct SQL Cache hit atau generate SQL SELECT
    │                                    ├── Validasi ketat (hanya SELECT/WITH + LIMIT)
    │                                    └── Query ke PostgreSQL Klien (user: ai_readonly)
    └── Kirim ke Otak AI (LLM_BASE_URL di .env)
-          ├── Dev Lokal (MacBook): http://127.0.0.1:11434/v1 (Ollama qwen2.5:7b)
-          └── Server Perusahaan:   http://IP_SERVER:PORT/v1 (Ollama / llama.cpp / vLLM)
+          ├── Dev Lokal (MacBook):   http://127.0.0.1:11434/v1 (Ollama qwen3.5:4b)
+          └── Server Windows Kantor: http://127.0.0.1:8081/v1  (llama-server Qwen3.5-4B, --gpu-layers 99 --reasoning off)
+
+[Permukaan UI Internal di Server My AI]
+   ├── /       → Chat UI Umum (widget/chat.html -> POST /v1/general/chat/stream, bebas data klien)
+   ├── /admin  → Admin Dashboard (gateway/admin.html: Klien, Kustomisasi Widget, Memori & Latihan AI, KB)
+   └── /demo   → Demo Floating Widget (widget/demo.html)
 ```
 
 ---
 
 ## 2. Yang Ada & Yang Perlu Ditambah di Sisi `My AI`
 
-### A. File yang Sudah Ada Sekarang
-* `docker-compose.yml` — menjalankan **Open WebUI** (`http://localhost:3080`) untuk admin/uji coba internal.
-* `.env` & `.env.example` — konfigurasi `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `ADMIN_KEY`, `GATEWAY_PORT`.
-* `gateway/requirements.txt` — dependensi Python (`fastapi`, `uvicorn[standard]`, `httpx`, `pydantic-settings`).
-* `gateway/app.py` — API Gateway multi-projek (`/v1/chat`, `/admin/projects`, `/admin/usage`, `/widget.js`).
-* `widget/widget.js` & `widget/demo.html` — widget chat embeddable + halaman demo (`http://localhost:8000/`).
+### A. File Utama di `My AI` (Sudah Terpasang & Aktif)
+* `docker-compose.yml` — menjalankan **MySQL** (`myai-mysql`) untuk pengembangan di Mac.
+* `.env` & `.env.example` — konfigurasi `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `ADMIN_KEY`, `GATEWAY_PORT`, dan `MYSQL_*`.
+* `gateway/app.py` — API Gateway multi-projek (`/v1/chat`, `/v1/chat/stream`, `/v1/general/chat/stream`, `/v1/widget/config`, `/v1/feedback`, `/admin/*`, `/widget.js`, `/`, `/admin`, `/demo`).
+* `gateway/sql_agent.py` — SQL Agent `READ-ONLY` PostgreSQL + Direct SQL Cache (`learned_queries`) + generator & validator SQL otomatis (`generate_verified_sql`).
+* `gateway/rag.py` — Ekstraksi dokumen (PDF/DOCX/TXT/MD/HTML), chunking, & pencarian Knowledge Base.
+* `gateway/admin.html` — Dashboard Admin lengkap dengan tab **Kustomisasi Widget** dan **Memori & Latihan AI**.
+* `widget/widget.js` — Floating widget embeddable bergaya *dark-glass* dengan Quick Prompts slide, Executive Data Cards, feedback 👍/👎, dan kustomisasi dinamis.
+* `widget/chat.html` & `widget/demo.html` — Chat UI Umum (`/`) dan halaman demo widget (`/demo`).
 
 ### B. Yang Perlu Ditambah/Ubah di `My AI` untuk Baca Database Klien (Phase 2)
 *Dibuat **1 kali saja** di `My AI`, berlaku untuk semua klien:*
@@ -105,12 +115,7 @@ Tidak perlu membuat controller, model, atau endpoint AI di backend klien. Cukup 
 
 ## 5. Pindah dari MacBook ke Server Perusahaan
 
-Ketika siap production di server perusahaan:
-1. Deploy folder `My AI` (`gateway/`, `widget/`, `.env`) ke server perusahaan.
-2. Ubah `.env` pada server:
-   ```env
-   LLM_BASE_URL=http://IP_SERVER_GPU:11434/v1
-   LLM_MODEL=qwen2.5:14b
-   ```
-   *(Atau arahkan ke `http://103.152.141.126:8080/v1` jika memakai server `llama.cpp` yang sudah ada.)*
-3. Klien cukup mengganti URL `src` pada tag `<script>` ke domain `My AI` server perusahaan.
+Ketika siap production di server perusahaan (saat ini aktif di PC Windows **`D-SHARINGPRO`**):
+1. `MyAIMariaDB` (port `3306`) & `MonsteraLlama8080` (`llama-server.exe` di `127.0.0.1:8081` dengan `Qwen3.5-4B-Q4_K_M.gguf`, `--gpu-layers 99 --ctx-size 16000 --reasoning off`).
+2. `MyAIGateway` berjalan di `0.0.0.0:8080` (`LLM_BASE_URL=http://127.0.0.1:8081/v1`) dengan akses publik `http://103.152.141.126:8080/`.
+3. Klien cukup mengarahkan tag `<script src="http://103.152.141.126:8080/widget.js" data-api-key="API_KEY_KLIEN"></script>`; kustomisasi tampilan & Quick Prompts diatur langsung dari `/admin` tanpa menyentuh kode klien.
