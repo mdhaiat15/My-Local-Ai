@@ -498,6 +498,77 @@ async def _prepare_sql_or_direct(
     return "rows", rows, pt, ct, candidate_sql
 
 
+async def generate_verified_sql(
+    http_client: httpx.AsyncClient,
+    llm_base_url: str,
+    llm_api_key: str,
+    llm_model: str,
+    system_prompt: str,
+    question: str,
+    db_dsn: str,
+    db_conn=None,
+    project_id: int = 0,
+) -> dict[str, Any]:
+    """Generate a read-only PostgreSQL query via LLM and verify it against db_dsn (with 1 self-repair retry)."""
+    schema_summary = get_schema_summary(db_dsn, question, system_prompt)
+    learned = _get_learned_examples(db_conn, project_id, question)
+    learned_block = ""
+    if learned:
+        examples_text = "\n".join(f'- Tanya: "{ex["question"]}" -> SQL: {ex["sql_query"]}' for ex in learned)
+        learned_block = f"\n\nContoh SQL yang terbukti berhasil sebelumnya:\n{examples_text}"
+
+    planner_system = (
+        f"{system_prompt}{learned_block}\n\n"
+        "Anda adalah generator SQL PostgreSQL (READ-ONLY). Daftar tabel dan kolom PERSIS:\n"
+        f"{schema_summary}\n\n"
+        "ATURAN WAJIB:\n"
+        '1. Balas HANYA dengan JSON valid: {"sql": "SELECT ... LIMIT 5"}\n'
+        "2. HANYA gunakan nama tabel dan kolom yang tertulis di daftar di atas.\n"
+        "3. Gunakan JOIN yang sesuai agar hasilnya informatif dan manusiawi.\n"
+        "4. Maksimal LIMIT 10."
+    )
+    endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {llm_api_key}"}
+    msgs: list[dict[str, str]] = [
+        {"role": "system", "content": planner_system},
+        {"role": "user", "content": question},
+    ]
+
+    last_err = "Model tidak menghasilkan SQL yang valid."
+    for attempt in range(2):
+        resp = await http_client.post(
+            endpoint,
+            json=_apply_model_opts(
+                {"model": llm_model, "messages": msgs, "temperature": 0.0, "max_tokens": 500, "stream": False},
+                llm_model,
+            ),
+            headers=headers,
+        )
+        resp.raise_for_status()
+        content = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        raw_sql = _extract_sql_json(content)
+        if not raw_sql:
+            m = re.search(r"(SELECT\s+[\s\S]+?)(?:;|$)", content, re.IGNORECASE)
+            raw_sql = m.group(1).strip() if m else None
+        if not raw_sql:
+            last_err = "Model tidak mengembalikan JSON SQL."
+            msgs.append({"role": "assistant", "content": content})
+            msgs.append({"role": "user", "content": 'Balas HANYA dengan JSON valid: {"sql": "SELECT ..."}'})
+            continue
+
+        try:
+            clean_sql = validate_readonly_sql(raw_sql)
+            rows = run_readonly_query(db_dsn, clean_sql)
+            return {"ok": True, "sql_query": clean_sql, "row_count": len(rows), "rows": rows[:5]}
+        except Exception as exc:
+            last_err = str(exc)
+            if attempt == 0:
+                msgs.append({"role": "assistant", "content": json.dumps({"sql": raw_sql})})
+                msgs.append({"role": "user", "content": f"SQL gagal dijalankan: {last_err}\nPerbaiki SQL dan balas HANYA JSON {{\"sql\": \"...\"}}."})
+
+    raise ValueError(last_err)
+
+
 def _build_answer_messages(system_prompt: str, messages: list[dict[str, str]], rows: list[dict[str, Any]]) -> list[dict[str, str]]:
     db_result_text = json.dumps(_sanitize_rows_for_llm(rows), default=str, ensure_ascii=False)
     return [

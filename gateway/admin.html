@@ -466,6 +466,7 @@
                 <textarea id="m-sql" rows="4" required placeholder="SELECT ... FROM ... LIMIT 5" style="font-family:ui-monospace,Menlo,monospace;font-size:12px;"></textarea>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button id="m-gen-btn" class="btn btn-ghost" type="button">✨ Generate SQL dengan AI</button>
                 <button id="m-test-btn" class="btn btn-ghost" type="button">▶ Test Run SQL</button>
                 <button class="btn" type="submit">Simpan ke Memori</button>
                 <button id="m-reset-btn" class="btn btn-ghost" type="button">Reset Form</button>
@@ -1041,6 +1042,35 @@
       document.getElementById("m-sql").value = "";
       document.getElementById("m-test-status").textContent = "";
       document.getElementById("m-test-preview").classList.add("hidden");
+    });
+    document.getElementById("m-gen-btn").addEventListener("click", async () => {
+      const pid = mProjectSelect.value;
+      const q = document.getElementById("m-question").value.trim();
+      const st = document.getElementById("m-test-status");
+      const prev = document.getElementById("m-test-preview");
+      const btn = document.getElementById("m-gen-btn");
+      if (!q) {
+        st.textContent = "Isi pertanyaan dulu sebelum generate SQL.";
+        document.getElementById("m-question").focus();
+        return;
+      }
+      btn.disabled = true;
+      st.textContent = "AI sedang membuat & menguji SQL...";
+      try {
+        const res = await api(`/admin/projects/${pid}/learned-queries/generate`, {
+          method: "POST",
+          body: JSON.stringify({ question: q }),
+        });
+        document.getElementById("m-sql").value = res.sql_query || "";
+        st.textContent = `SQL siap & terverifikasi (${res.row_count} baris)`;
+        prev.textContent = JSON.stringify(res.rows, null, 2);
+        prev.classList.remove("hidden");
+      } catch (err) {
+        st.textContent = `Error: ${err.message}`;
+        prev.classList.add("hidden");
+      } finally {
+        btn.disabled = false;
+      }
     });
     document.getElementById("m-test-btn").addEventListener("click", async () => {
       const pid = mProjectSelect.value;

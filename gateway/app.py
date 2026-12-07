@@ -26,6 +26,7 @@ from gateway.rag import (
 )
 from gateway.sql_agent import (
     answer_with_sql_agent,
+    generate_verified_sql,
     run_readonly_query,
     stream_sql_agent,
     validate_readonly_sql,
@@ -318,6 +319,10 @@ class LearnedQueryRequest(BaseModel):
 
 class TestSqlRequest(BaseModel):
     sql_query: str = Field(..., min_length=10, max_length=8000)
+
+
+class GenerateSqlRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=500)
 
 
 class FeedbackRequest(BaseModel):
@@ -851,6 +856,33 @@ def test_learned_query(project_id: int, payload: TestSqlRequest) -> dict:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"SQL error: {exc}") from exc
     return {"ok": True, "clean_sql": clean_sql, "row_count": len(rows), "rows": rows[:5]}
+
+
+@app.post("/admin/projects/{project_id}/learned-queries/generate", dependencies=[Depends(require_admin)])
+async def generate_learned_query_endpoint(project_id: int, payload: GenerateSqlRequest) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, system_prompt, db_dsn FROM projects WHERE id = %s", (project_id,))
+            proj = cur.fetchone()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not proj.get("db_dsn"):
+        raise HTTPException(status_code=400, detail="Project ini belum memiliki db_dsn")
+    try:
+        with get_db() as lq_conn:
+            return await generate_verified_sql(
+                http_client=app.state.http_client,
+                llm_base_url=settings.llm_base_url,
+                llm_api_key=settings.llm_api_key,
+                llm_model=settings.llm_model,
+                system_prompt=proj.get("system_prompt") or "",
+                question=payload.question.strip(),
+                db_dsn=proj["db_dsn"],
+                db_conn=lq_conn,
+                project_id=proj["id"],
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Gagal generate SQL: {exc}") from exc
 
 
 @app.post("/admin/projects/{project_id}/learned-queries", dependencies=[Depends(require_admin)])
