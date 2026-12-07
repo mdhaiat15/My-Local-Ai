@@ -245,7 +245,7 @@ _FILLER_WORDS = {
     "tolong", "mohon", "dong", "sih", "ya", "yah", "nih", "coba", "bisa", "lihat",
     "kasih", "tampilkan", "cek", "carikan", "berikan", "info", "data", "daftar", "list",
     "saja", "aja", "kah", "apa", "berapa", "yang", "di", "dari", "ke", "dan",
-    "untuk", "dengan", "saat", "ini", "sekarang", "terkini", "sisa", "tersebut", "nya",
+    "untuk", "dengan", "saat", "ini", "sekarang", "terkini", "tersebut", "nya",
 }
 _SYNONYMS = {
     "pemasok": "supplier",
@@ -262,7 +262,7 @@ def _normalize_question(text: str) -> str:
 
 
 def _core_intent_set(text: str) -> set[str]:
-    norm = _normalize_question(text).replace("paling baru", "terbaru")
+    norm = _normalize_question(text).replace("paling baru", "terbaru").replace("sisa stok", "stok")
     tokens = [_SYNONYMS.get(t, t) for t in norm.split() if t not in _FILLER_WORDS]
     return set(tokens)
 
