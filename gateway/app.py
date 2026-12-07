@@ -25,6 +25,7 @@ from gateway.rag import (
     verify_document_with_ai,
 )
 from gateway.sql_agent import (
+    _find_cached_sql,
     answer_with_sql_agent,
     generate_verified_sql,
     run_readonly_query,
@@ -460,16 +461,19 @@ async def chat(
         }
 
     last_user_msg = messages[-1]["content"] if messages else ""
+    rag_chunks: list[str] = []
     with get_db() as conn:
-        rag_chunks = await search_relevant_chunks(
-            app.state.http_client,
-            settings.llm_base_url,
-            conn,
-            project["id"],
-            last_user_msg,
-            top_k=3,
-            embed_model=settings.embed_model,
-        )
+        sql_cache_hit = bool(project.get("db_dsn") and _find_cached_sql(conn, project["id"], last_user_msg))
+        if not sql_cache_hit:
+            rag_chunks = await search_relevant_chunks(
+                app.state.http_client,
+                settings.llm_base_url,
+                conn,
+                project["id"],
+                last_user_msg,
+                top_k=3,
+                embed_model=settings.embed_model,
+            )
 
     effective_prompt = project["system_prompt"]
     if rag_chunks:
@@ -585,18 +589,21 @@ async def chat_stream(
             yield _sse_event("done", {"reply": cached_reply, "latency_ms": 1, "cached": True})
             return
 
-        yield _sse_event("status", {"text": "Mencari referensi dokumen..."})
         last_user_msg = messages[-1]["content"] if messages else ""
+        rag_chunks: list[str] = []
         with get_db() as conn:
-            rag_chunks = await search_relevant_chunks(
-                app.state.http_client,
-                settings.llm_base_url,
-                conn,
-                project["id"],
-                last_user_msg,
-                top_k=3,
-                embed_model=settings.embed_model,
-            )
+            sql_cache_hit = bool(project.get("db_dsn") and _find_cached_sql(conn, project["id"], last_user_msg))
+            if not sql_cache_hit:
+                yield _sse_event("status", {"text": "Mencari referensi dokumen..."})
+                rag_chunks = await search_relevant_chunks(
+                    app.state.http_client,
+                    settings.llm_base_url,
+                    conn,
+                    project["id"],
+                    last_user_msg,
+                    top_k=3,
+                    embed_model=settings.embed_model,
+                )
 
         effective_prompt = project["system_prompt"]
         if rag_chunks:

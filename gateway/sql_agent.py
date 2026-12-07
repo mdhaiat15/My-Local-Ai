@@ -241,8 +241,30 @@ def _apply_model_opts(payload: dict[str, Any], llm_model: str) -> dict[str, Any]
     return payload
 
 
+_FILLER_WORDS = {
+    "tolong", "mohon", "dong", "sih", "ya", "yah", "nih", "coba", "bisa", "lihat",
+    "kasih", "tampilkan", "cek", "carikan", "berikan", "info", "data", "daftar", "list",
+    "saja", "aja", "kah", "apa", "berapa", "yang", "di", "dari", "ke", "dan",
+    "untuk", "dengan", "saat", "ini", "sekarang", "terkini", "sisa", "tersebut", "nya",
+}
+_SYNONYMS = {
+    "pemasok": "supplier",
+    "vendor": "supplier",
+    "terakhir": "terbaru",
+    "departemen": "department",
+    "persediaan": "stok",
+    "stock": "stok",
+}
+
+
 def _normalize_question(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _core_intent_set(text: str) -> set[str]:
+    norm = _normalize_question(text).replace("paling baru", "terbaru")
+    tokens = [_SYNONYMS.get(t, t) for t in norm.split() if t not in _FILLER_WORDS]
+    return set(tokens)
 
 
 def _find_cached_sql(conn, project_id: int, question: str) -> str | None:
@@ -253,14 +275,116 @@ def _find_cached_sql(conn, project_id: int, question: str) -> str | None:
         return None
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT question, sql_query FROM learned_queries WHERE project_id = %s ORDER BY hit_count DESC, updated_at DESC LIMIT 80",
+            "SELECT question, sql_query FROM learned_queries WHERE project_id = %s ORDER BY hit_count DESC, updated_at DESC LIMIT 100",
             (project_id,),
         )
         rows = cur.fetchall()
     for r in rows:
         if _normalize_question(r["question"]) == norm_q:
             return r["sql_query"]
+    core_q = _core_intent_set(question)
+    if len(core_q) >= 2:
+        for r in rows:
+            if _core_intent_set(r["question"]) == core_q:
+                return r["sql_query"]
     return None
+
+
+def _format_cell_value(key: str, val: Any) -> str:
+    if val is None or str(val).strip() == "":
+        return "-"
+    k = key.lower()
+    s = str(val).strip()
+    is_money = any(tok in k for tok in ("harga", "price", "cost", "nilai", "amount", "total_harga", "totalgrand"))
+    try:
+        num = float(s)
+        if is_money:
+            rounded = int(round(num))
+            return "Rp " + f"{rounded:,}".replace(",", ".")
+        if abs(num - round(num)) < 1e-6:
+            return f"{int(round(num)):,}".replace(",", ".")
+        return f"{num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    except Exception:
+        return s
+
+
+def _pretty_label(col: str) -> str:
+    overrides = {
+        "po_code": "No. PO",
+        "po_date": "Tanggal PO",
+        "pr_code": "No. PR",
+        "date_prepare": "Tanggal Prepare",
+        "grn_code": "No. GRN",
+        "grn_date": "Tanggal GRN",
+        "gi_code": "No. Issue",
+        "gi_date": "Tanggal Keluar",
+        "request_code": "No. Request",
+        "request_date": "Tanggal Request",
+        "return_code": "No. Return",
+        "return_date": "Tanggal Return",
+        "adj_code": "No. Adjustment",
+        "adj_date": "Tanggal Adjustment",
+        "item_code": "Kode Barang",
+        "item_desc": "Nama Barang",
+        "on_hand_qty": "Stok Fisik",
+        "min_stock": "Minimum Stok",
+        "uom_out_code": "Satuan",
+        "unit_cost": "MAC / Harga",
+        "total_harga": "Total Harga",
+        "total_nilai_po": "Total Nilai PO",
+        "supplier_name": "Supplier",
+        "department_name": "Departemen",
+        "departemen": "Departemen",
+        "lokasi_gudang": "Lokasi Gudang",
+        "lokasi": "Lokasi",
+        "jumlah_po": "Jumlah PO",
+        "jumlah_pr": "Jumlah PR",
+        "total_qty": "Total Qty",
+        "frekuensi_keluar": "Frekuensi Keluar",
+        "frekuensi_minta": "Frekuensi Minta",
+        "po_terakhir": "PO Terakhir",
+        "remarks": "Keterangan",
+        "status": "Status",
+    }
+    if col in overrides:
+        return overrides[col]
+    return " ".join(w.capitalize() for w in col.split("_"))
+
+
+def _format_cached_rows_instantly(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return "Tidak ditemukan data yang sesuai."
+    if len(rows) == 1 and len(rows[0]) == 1:
+        k, v = next(iter(rows[0].items()))
+        return f"Ditemukan hasil:\n- **{_pretty_label(k)}**: {_format_cell_value(k, v)}"
+
+    title_keys = (
+        "po_code", "pr_code", "grn_code", "gi_code", "request_code", "return_code", "adj_code",
+        "item_desc", "supplier_name", "department_name", "departemen", "nama_approver",
+        "project_name", "company_proyek", "no_dokumen", "kode_dokumen",
+    )
+    cards: list[str] = [f"Ditemukan **{len(rows)} data**:"]
+    for row in rows[:10]:
+        title_col = next((k for k in title_keys if k in row and row[k]), None)
+        if not title_col:
+            title_col = next((k for k in row if not k.lower().endswith("_id") and row[k] is not None), list(row.keys())[0])
+        title_val = str(row.get(title_col) or "-").strip()
+        lines = [f"### {title_val}"]
+        has_status = False
+        for k, v in row.items():
+            if k == title_col or k.lower().endswith("_id"):
+                continue
+            if k.lower() == "status":
+                has_status = True
+            lines.append(f"- {_pretty_label(k)}: {_format_cell_value(k, v)}")
+        if not has_status and "min_stock" in row and "on_hand_qty" in row:
+            try:
+                if float(row["min_stock"] or 0) > 0 and float(row["on_hand_qty"] or 0) <= float(row["min_stock"]):
+                    lines.append("- Status: Menipis")
+            except Exception:
+                pass
+        cards.append("\n".join(lines))
+    return "\n\n".join(cards)
 
 
 def _get_learned_examples(conn, project_id: int, question: str, top_k: int = 3) -> list[dict[str, str]]:
@@ -330,14 +454,14 @@ async def _prepare_sql_or_direct(
     endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {llm_api_key}"}
 
-    # 1. Direct SQL Cache Hit (skip LLM Planner completely)
+    # 1. Direct SQL Cache Hit (instant card formatting, 0 LLM calls)
     cached_sql = _find_cached_sql(db_conn, project_id, last_user_msg)
     if cached_sql:
         try:
             cached_rows = run_readonly_query(db_dsn, cached_sql)
             if cached_rows:
                 _save_learned_query(db_conn, project_id, last_user_msg, cached_sql)
-                return "rows", cached_rows, 0, 0, cached_sql
+                return "direct", _format_cached_rows_instantly(cached_rows), 0, 0, cached_sql
         except Exception:
             pass
 
@@ -593,25 +717,26 @@ async def generate_verified_sql(
 
 def _build_answer_messages(system_prompt: str, messages: list[dict[str, str]], rows: list[dict[str, Any]]) -> list[dict[str, str]]:
     db_result_text = json.dumps(_sanitize_rows_for_llm(rows), default=str, ensure_ascii=False)
+    # Slim prompt: strip bulky SQL schema/RAG appendix so LLM formats the answer 2-3x faster
+    slim_persona = system_prompt.split("\n\nReferensi Knowledge Base Klien")[0].split("\nKamus ")[0][:300]
+    last_only = messages[-2:] if len(messages) > 2 else messages
     return [
         {
             "role": "system",
             "content": (
-                f"{system_prompt}\n"
+                f"{slim_persona}\n"
                 "Jawab PERSIS sesuai pertanyaan user dalam Bahasa Indonesia yang singkat, padat, dan akurat.\n"
                 "ATURAN KETAT:\n"
-                "1. Jawab HANYA menggunakan kolom dan nilai yang BENAR-BENAR ADA di Data hasil di bawah. JANGAN menambah field/label yang tidak ada di Data hasil.\n"
-                "2. DILARANG menampilkan ID internal database (seperti user_id, po_id, supplier_id). Kode dokumen bisnis (seperti po_code, pr_code, item_code) dan nama BOLEH ditampilkan.\n"
-                "3. Format angka uang dengan rapi dalam Rupiah (contoh: Rp 270.000, bukan 270000.0000) dan bulatkan stok bila desimalnya .00.\n"
-                "4. Awali dengan 1 kalimat ringkas jumlah temuan (contoh: 'Ditemukan **3 data** untuk ...:'), lalu buat **1 card `###` TERPISAH untuk SETIAP baris data** (maksimal 10 card):\n"
-                "### <Nilai Utama (Nama Barang / Kode PO / Nama Supplier)>\n"
-                "- <Label>: <Nilai>\n"
-                "(Tampilkan kolom yang ada di baris tersebut dengan label Bahasa Indonesia sesuai jenis datanya — misalnya untuk PO/PR/GRN: Tanggal, Supplier/Departemen, Total, Status; untuk stok barang: Kode Barang, Lokasi Gudang, Stok + Satuan, Harga/MAC, Status; untuk pemakaian/analitik: Jumlah/Qty, Frekuensi, Periode. Jika ada min_stock dan stok <= min_stock, tulis Status: Menipis. JANGAN menggabungkan beberapa baris ke dalam 1 card, dan JANGAN ulangi judul `###` di baris `- Label: Nilai`.)\n"
-                "5. Hanya jika pertanyaan berupa penjelasan/SOP atau ringkasan angka tunggal (misal 'berapa total PO?'), jawab dengan paragraf singkat yang rapi.\n"
-                "6. Jangan sebut kata 'SQL', 'query', atau nama tabel."
+                "1. Jawab HANYA menggunakan kolom dan nilai yang ada di Data hasil di bawah.\n"
+                "2. DILARANG menampilkan ID internal database (*_id). Kode dokumen dan nama BOLEH.\n"
+                "3. Format uang dalam Rupiah (contoh: Rp 270.000) dan bulatkan stok bila .00.\n"
+                "4. Awali 1 kalimat jumlah temuan, lalu buat **1 card `###` TERPISAH untuk SETIAP baris data** (maks 10 card):\n"
+                "### <Nilai Utama>\n- <Label>: <Nilai>\n"
+                "(Jika ada min_stock dan stok <= min_stock, tulis Status: Menipis. Jangan ulangi judul di baris `- Label: Nilai`.)\n"
+                "5. Jika hanya angka tunggal/ringkasan, jawab dengan paragraf singkat. Jangan sebut kata SQL/query/tabel."
             ),
         },
-        *messages,
+        *last_only,
         {
             "role": "user",
             "content": f"Data hasil:\n{db_result_text}",
