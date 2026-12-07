@@ -341,6 +341,28 @@ async def _prepare_sql_or_direct(
         except Exception:
             pass
 
+    # 1b. Conceptual / SOP questions with RAG context should answer directly without forcing SQL
+    low_q = last_user_msg.lower()
+    if "Referensi Knowledge Base Klien" in system_prompt and re.search(
+        r"\b(apa perbedaan|perbedaan|bagaimana rumus|kapan pakai|apa itu|prosedur|bagaimana aturan)\b",
+        low_q,
+    ) and not re.search(r"\b(tampilkan|cek sisa|cek dokumen|kapan terakhir|siapa saja vendor|berapa total)\b", low_q):
+        direct_msgs = [{"role": "system", "content": system_prompt}, *messages]
+        resp_sop = await http_client.post(
+            endpoint,
+            json=_apply_model_opts(
+                {"model": llm_model, "messages": direct_msgs, "temperature": 0.2, "max_tokens": 500, "stream": False},
+                llm_model,
+            ),
+            headers=headers,
+        )
+        resp_sop.raise_for_status()
+        d_sop = resp_sop.json()
+        u_sop = d_sop.get("usage") or {}
+        ans = ((d_sop.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        if ans.strip():
+            return "direct", ans, int(u_sop.get("prompt_tokens", 0)), int(u_sop.get("completion_tokens", 0)), None
+
     schema_summary = get_schema_summary(db_dsn, schema_query, system_prompt)
     learned = _get_learned_examples(db_conn, project_id, schema_query)
     learned_block = ""
