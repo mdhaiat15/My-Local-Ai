@@ -244,6 +244,7 @@
         <button class="nav-btn active" data-view="overview">📊 Overview</button>
         <button class="nav-btn" data-view="projects">🏢 Projek &amp; Klien</button>
         <button class="nav-btn" data-view="widget">🎨 Kustomisasi Widget</button>
+        <button class="nav-btn" data-view="memory">🧠 Memori &amp; Latihan AI</button>
         <button class="nav-btn" data-view="knowledge">📚 Knowledge Base</button>
         <button class="nav-btn" data-view="settings">⚙️ Integrasi &amp; API</button>
       </nav>
@@ -438,6 +439,74 @@
                 <button class="btn" type="submit">Simpan Tampilan Widget</button>
               </div>
             </form>
+          </div>
+        </section>
+
+        <!-- View: Memory & AI Training -->
+        <section id="view-memory" class="view-section hidden" style="display:grid;gap:16px;">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+              <div>
+                <h2 style="margin:0;font-size:15px;">Latih Otak SQL AI (Golden Queries)</h2>
+                <p style="margin:4px 0 0;font-size:12.5px;color:var(--muted);">Simpan pasangan pertanyaan &amp; SQL terverifikasi agar AI langsung menjawab cepat dan tepat.</p>
+              </div>
+              <div style="min-width:240px;">
+                <label for="m-project-select" style="display:block;font-size:11px;color:var(--muted);margin-bottom:4px;">Pilih Klien / Projek</label>
+                <select id="m-project-select"></select>
+              </div>
+            </div>
+            <form id="m-lq-form" style="display:grid;gap:10px;">
+              <input id="m-lq-id" type="hidden" />
+              <div class="field" style="margin:0;">
+                <label for="m-question">Contoh Pertanyaan User</label>
+                <input id="m-question" type="text" required placeholder="Misal: Department mana pemakai terbanyak kertas a4?" />
+              </div>
+              <div class="field" style="margin:0;">
+                <label for="m-sql">SQL Query (SELECT read-only)</label>
+                <textarea id="m-sql" rows="4" required placeholder="SELECT ... FROM ... LIMIT 5" style="font-family:ui-monospace,Menlo,monospace;font-size:12px;"></textarea>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button id="m-test-btn" class="btn btn-ghost" type="button">▶ Test Run SQL</button>
+                <button class="btn" type="submit">Simpan ke Memori</button>
+                <button id="m-reset-btn" class="btn btn-ghost" type="button">Reset Form</button>
+                <span id="m-test-status" style="font-size:12px;color:var(--muted);"></span>
+              </div>
+              <pre id="m-test-preview" class="hidden" style="background:#0f172a;color:#e2e8f0;padding:10px;border-radius:10px;font-size:11.5px;max-height:180px;overflow:auto;margin:0;"></pre>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2 style="margin:0 0 10px;font-size:15px;">Daftar Memori SQL Tersimpan (<span id="m-lq-count">0</span>)</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Pertanyaan</th>
+                    <th>SQL Query</th>
+                    <th>Hits</th>
+                    <th style="text-align:right;">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="m-lq-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 style="margin:0 0 10px;font-size:15px;">Feedback Jawaban dari User Widget</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rating</th>
+                    <th>Pertanyaan User</th>
+                    <th>Status</th>
+                    <th style="text-align:right;">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="m-fb-tbody"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -647,6 +716,7 @@
         overview: "Overview",
         projects: "Projek & Klien",
         widget: "Kustomisasi Widget Fly",
+        memory: "Memori & Latihan AI",
         knowledge: "Knowledge Base",
         settings: "Integrasi & API",
       };
@@ -758,6 +828,7 @@
         renderProjects();
         renderKbPageSelect();
         renderWidgetPageSelect();
+        renderMemoryPageSelect();
       } catch (err) {
         sessionStorage.removeItem(KEY_STORAGE);
         adminKey = "";
@@ -908,6 +979,145 @@
 
     const kbModal = document.getElementById("kb-modal");
     const wProjectSelect = document.getElementById("w-project-select");
+    const mProjectSelect = document.getElementById("m-project-select");
+    let currentMemoryQueries = [];
+
+    function renderMemoryPageSelect() {
+      const prev = mProjectSelect.value;
+      mProjectSelect.innerHTML = allProjects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+      if (prev && allProjects.some((p) => String(p.id) === prev)) {
+        mProjectSelect.value = prev;
+      } else if (allProjects.length) {
+        const def = allProjects.find((p) => p.api_key === "tpd-readonly-key") || allProjects[0];
+        mProjectSelect.value = String(def.id);
+      }
+      if (mProjectSelect.value && !document.getElementById("view-memory").classList.contains("hidden")) {
+        loadMemoryData(mProjectSelect.value);
+      }
+    }
+
+    async function loadMemoryData(pid) {
+      if (!pid) return;
+      const [lqs, fbs] = await Promise.all([
+        api(`/admin/projects/${pid}/learned-queries`),
+        api(`/admin/projects/${pid}/feedback`),
+      ]);
+      currentMemoryQueries = lqs;
+      document.getElementById("m-lq-count").textContent = lqs.length;
+      document.getElementById("m-lq-tbody").innerHTML = lqs.length
+        ? lqs.map((q) => `
+            <tr>
+              <td style="max-width:260px;"><strong>${esc(q.question)}</strong></td>
+              <td style="max-width:340px;"><code style="font-size:11px;word-break:break-all;">${esc(q.sql_query.slice(0, 140))}${q.sql_query.length > 140 ? "..." : ""}</code></td>
+              <td>${Number(q.hit_count)}</td>
+              <td style="text-align:right;white-space:nowrap;">
+                <button class="btn btn-sm btn-ghost" data-lq-edit="${q.id}">Edit</button>
+                <button class="btn btn-sm btn-ghost" style="color:var(--danger);" data-lq-del="${q.id}">Hapus</button>
+              </td>
+            </tr>`).join("")
+        : '<tr><td colspan="4" style="color:var(--muted);">Belum ada memori SQL untuk projek ini.</td></tr>';
+
+      document.getElementById("m-fb-tbody").innerHTML = fbs.length
+        ? fbs.map((f) => `
+            <tr>
+              <td>${f.rating === "up" ? "👍" : "👎"}</td>
+              <td><strong>${esc(f.question)}</strong></td>
+              <td><span class="pill ${f.status === "resolved" ? "pill-on" : "pill-off"}">${esc(f.status)}</span></td>
+              <td style="text-align:right;white-space:nowrap;">
+                <button class="btn btn-sm btn-ghost" data-fb-train="${esc(f.question)}">Latih SQL</button>
+                ${f.status !== "resolved" ? `<button class="btn btn-sm btn-ghost" data-fb-resolve="${f.id}">Selesai</button>` : ""}
+              </td>
+            </tr>`).join("")
+        : '<tr><td colspan="4" style="color:var(--muted);">Belum ada feedback dari user widget.</td></tr>';
+    }
+
+    mProjectSelect.addEventListener("change", () => loadMemoryData(mProjectSelect.value));
+    document.querySelector('[data-view="memory"]').addEventListener("click", () => {
+      if (mProjectSelect.value) loadMemoryData(mProjectSelect.value);
+    });
+    document.getElementById("m-reset-btn").addEventListener("click", () => {
+      document.getElementById("m-lq-id").value = "";
+      document.getElementById("m-question").value = "";
+      document.getElementById("m-sql").value = "";
+      document.getElementById("m-test-status").textContent = "";
+      document.getElementById("m-test-preview").classList.add("hidden");
+    });
+    document.getElementById("m-test-btn").addEventListener("click", async () => {
+      const pid = mProjectSelect.value;
+      const sql = document.getElementById("m-sql").value.trim();
+      const st = document.getElementById("m-test-status");
+      const prev = document.getElementById("m-test-preview");
+      if (!sql) return;
+      st.textContent = "Menjalankan query...";
+      try {
+        const res = await api(`/admin/projects/${pid}/learned-queries/test`, {
+          method: "POST",
+          body: JSON.stringify({ sql_query: sql }),
+        });
+        st.textContent = `OK (${res.row_count} baris ditemukan)`;
+        prev.textContent = JSON.stringify(res.rows, null, 2);
+        prev.classList.remove("hidden");
+      } catch (err) {
+        st.textContent = `Error: ${err.message}`;
+        prev.classList.add("hidden");
+      }
+    });
+    document.getElementById("m-lq-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pid = mProjectSelect.value;
+      const lqId = document.getElementById("m-lq-id").value;
+      const payload = {
+        question: document.getElementById("m-question").value.trim(),
+        sql_query: document.getElementById("m-sql").value.trim(),
+      };
+      try {
+        if (lqId) {
+          await api(`/admin/projects/${pid}/learned-queries/${lqId}`, { method: "PUT", body: JSON.stringify(payload) });
+          showToast("Memori SQL diperbarui");
+        } else {
+          await api(`/admin/projects/${pid}/learned-queries`, { method: "POST", body: JSON.stringify(payload) });
+          showToast("Golden Query baru ditambahkan");
+        }
+        document.getElementById("m-reset-btn").click();
+        loadMemoryData(pid);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    document.getElementById("view-memory").addEventListener("click", async (e) => {
+      const pid = mProjectSelect.value;
+      const editBtn = e.target.closest("[data-lq-edit]");
+      if (editBtn) {
+        const item = currentMemoryQueries.find((x) => String(x.id) === editBtn.getAttribute("data-lq-edit"));
+        if (item) {
+          document.getElementById("m-lq-id").value = item.id;
+          document.getElementById("m-question").value = item.question;
+          document.getElementById("m-sql").value = item.sql_query;
+          document.getElementById("m-question").focus();
+        }
+        return;
+      }
+      const delBtn = e.target.closest("[data-lq-del]");
+      if (delBtn && confirm("Hapus memori SQL ini?")) {
+        await api(`/admin/projects/${pid}/learned-queries/${delBtn.getAttribute("data-lq-del")}`, { method: "DELETE" });
+        showToast("Memori SQL dihapus");
+        loadMemoryData(pid);
+        return;
+      }
+      const trainBtn = e.target.closest("[data-fb-train]");
+      if (trainBtn) {
+        document.getElementById("m-lq-id").value = "";
+        document.getElementById("m-question").value = trainBtn.getAttribute("data-fb-train");
+        document.getElementById("m-sql").focus();
+        return;
+      }
+      const resBtn = e.target.closest("[data-fb-resolve]");
+      if (resBtn) {
+        await api(`/admin/projects/${pid}/feedback/${resBtn.getAttribute("data-fb-resolve")}/resolve`, { method: "POST" });
+        showToast("Feedback ditandai selesai");
+        loadMemoryData(pid);
+      }
+    });
     const W_PRESETS = {
       emerald: { primary: "#064e3b", accent: "#10b981" },
       indigo: { primary: "#312e81", accent: "#6366f1" },
@@ -1274,7 +1484,7 @@
     // Realtime auto-refresh tiap 5 detik (pause saat modal atau dropdown terbuka)
     setInterval(() => {
       if (!adminKey || document.hidden) return;
-      const modalOpen = !modal.classList.contains("hidden") || !kbModal.classList.contains("hidden") || !document.getElementById("view-widget").classList.contains("hidden");
+      const modalOpen = !modal.classList.contains("hidden") || !kbModal.classList.contains("hidden") || !document.getElementById("view-widget").classList.contains("hidden") || !document.getElementById("view-memory").classList.contains("hidden");
       const anyDropdownOpen = Array.from(document.querySelectorAll(".dropdown")).some(
         (d) => !d.classList.contains("hidden")
       );

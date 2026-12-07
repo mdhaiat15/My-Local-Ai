@@ -323,6 +323,10 @@ async def _prepare_sql_or_direct(
     project_id: int = 0,
 ) -> tuple[str, Any, int, int, str | None]:
     last_user_msg = messages[-1].get("content", "") if messages else ""
+    user_msgs = [m.get("content", "") for m in messages if m.get("role") == "user" and m.get("content")]
+    schema_query = last_user_msg
+    if len(user_msgs) >= 2 and len(last_user_msg.split()) <= 8:
+        schema_query = f"{user_msgs[-2]} {last_user_msg}"
     endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {llm_api_key}"}
 
@@ -337,8 +341,8 @@ async def _prepare_sql_or_direct(
         except Exception:
             pass
 
-    schema_summary = get_schema_summary(db_dsn, last_user_msg, system_prompt)
-    learned = _get_learned_examples(db_conn, project_id, last_user_msg)
+    schema_summary = get_schema_summary(db_dsn, schema_query, system_prompt)
+    learned = _get_learned_examples(db_conn, project_id, schema_query)
     learned_block = ""
     if learned:
         examples_text = "\n".join(
@@ -509,7 +513,7 @@ def _build_answer_messages(system_prompt: str, messages: list[dict[str, str]], r
                 "4. Awali dengan 1 kalimat ringkas jumlah temuan (contoh: 'Ditemukan **3 data** untuk ...:'), lalu buat **1 card `###` TERPISAH untuk SETIAP baris data** (maksimal 10 card):\n"
                 "### <Nilai Utama (Nama Barang / Kode PO / Nama Supplier)>\n"
                 "- <Label>: <Nilai>\n"
-                "(Tampilkan semua kolom relevan di baris tersebut: Kode Barang, Lokasi Gudang, Stok + Satuan, Moving Avg Cost/Harga, Status. Jika ada min_stock dan stok <= min_stock, tulis Status: Menipis. JANGAN menggabungkan beberapa baris ke dalam 1 card, dan JANGAN ulangi judul `###` di baris `- Label: Nilai`.)\n"
+                "(Tampilkan kolom yang ada di baris tersebut dengan label Bahasa Indonesia sesuai jenis datanya — misalnya untuk PO/PR/GRN: Tanggal, Supplier/Departemen, Total, Status; untuk stok barang: Kode Barang, Lokasi Gudang, Stok + Satuan, Harga/MAC, Status; untuk pemakaian/analitik: Jumlah/Qty, Frekuensi, Periode. Jika ada min_stock dan stok <= min_stock, tulis Status: Menipis. JANGAN menggabungkan beberapa baris ke dalam 1 card, dan JANGAN ulangi judul `###` di baris `- Label: Nilai`.)\n"
                 "5. Hanya jika pertanyaan berupa penjelasan/SOP atau ringkasan angka tunggal (misal 'berapa total PO?'), jawab dengan paragraf singkat yang rapi.\n"
                 "6. Jangan sebut kata 'SQL', 'query', atau nama tabel."
             ),

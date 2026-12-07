@@ -24,7 +24,12 @@ from gateway.rag import (
     search_relevant_chunks,
     verify_document_with_ai,
 )
-from gateway.sql_agent import answer_with_sql_agent, stream_sql_agent
+from gateway.sql_agent import (
+    answer_with_sql_agent,
+    run_readonly_query,
+    stream_sql_agent,
+    validate_readonly_sql,
+)
 from gateway.templates_kb import build_sample_docx, build_sample_pdf
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -143,6 +148,22 @@ def init_db() -> None:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                     INDEX idx_lq_project (project_id),
                     CONSTRAINT fk_lq_project
+                        FOREIGN KEY (project_id) REFERENCES projects(id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_feedback (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    project_id INT NOT NULL,
+                    question VARCHAR(500) NOT NULL,
+                    reply TEXT NOT NULL,
+                    rating VARCHAR(10) NOT NULL,
+                    status VARCHAR(20) NOT NULL DEFAULT 'open',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_fb_project (project_id),
+                    CONSTRAINT fk_fb_project
                         FOREIGN KEY (project_id) REFERENCES projects(id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """
@@ -288,6 +309,21 @@ class WidgetConfigRequest(BaseModel):
     welcome_message: str = Field(default="Halo! Ada yang bisa saya bantu hari ini?", max_length=500)
     placeholder: str = Field(default="Tanyakan data, dokumen, atau SOP...", max_length=120)
     quick_prompts: list[str] = Field(default_factory=list)
+
+
+class LearnedQueryRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=500)
+    sql_query: str = Field(..., min_length=10, max_length=8000)
+
+
+class TestSqlRequest(BaseModel):
+    sql_query: str = Field(..., min_length=10, max_length=8000)
+
+
+class FeedbackRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=500)
+    reply: str = Field(default="", max_length=8000)
+    rating: str = Field(..., pattern="^(up|down)$")
 
 
 def _default_widget_config(project_name: str = "My AI Assistant") -> dict:
@@ -664,6 +700,25 @@ def get_public_widget_config(project: dict = Depends(get_project_by_key)) -> dic
     return _parse_widget_config(project.get("widget_config"), project.get("name") or "My AI Assistant")
 
 
+@app.post("/v1/feedback")
+def submit_widget_feedback(
+    payload: FeedbackRequest,
+    project: dict = Depends(get_project_by_key),
+) -> dict:
+    """Store user thumbs up/down feedback from the client widget for admin review."""
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_feedback (project_id, question, reply, rating)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (project["id"], payload.question.strip(), payload.reply.strip(), payload.rating),
+            )
+        conn.commit()
+    return {"status": "ok"}
+
+
 @app.post("/v1/general/chat/stream")
 async def general_chat_stream(payload: ChatRequest) -> StreamingResponse:
     """General-purpose AI chat (ChatGPT/Gemini style) completely isolated from client projects/DB."""
@@ -761,6 +816,126 @@ def update_project_widget_config(project_id: int, payload: WidgetConfigRequest) 
                 raise HTTPException(status_code=404, detail="Project not found")
         conn.commit()
     return {"id": project_id, "widget_config": clean_cfg}
+
+
+@app.get("/admin/projects/{project_id}/learned-queries", dependencies=[Depends(require_admin)])
+def list_learned_queries(project_id: int) -> list[dict]:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, question, sql_query, hit_count, updated_at
+                FROM learned_queries
+                WHERE project_id = %s
+                ORDER BY hit_count DESC, id DESC
+                """,
+                (project_id,),
+            )
+            rows = cur.fetchall()
+    return list(rows)
+
+
+@app.post("/admin/projects/{project_id}/learned-queries/test", dependencies=[Depends(require_admin)])
+def test_learned_query(project_id: int, payload: TestSqlRequest) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT db_dsn FROM projects WHERE id = %s", (project_id,))
+            proj = cur.fetchone()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not proj.get("db_dsn"):
+        raise HTTPException(status_code=400, detail="Project ini belum memiliki db_dsn")
+    try:
+        clean_sql = validate_readonly_sql(payload.sql_query)
+        rows = run_readonly_query(proj["db_dsn"], clean_sql)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"SQL error: {exc}") from exc
+    return {"ok": True, "clean_sql": clean_sql, "row_count": len(rows), "rows": rows[:5]}
+
+
+@app.post("/admin/projects/{project_id}/learned-queries", dependencies=[Depends(require_admin)])
+def create_learned_query(project_id: int, payload: LearnedQueryRequest) -> dict:
+    try:
+        clean_sql = validate_readonly_sql(payload.sql_query)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"SQL tidak valid: {exc}") from exc
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO learned_queries (project_id, question, sql_query, hit_count)
+                VALUES (%s, %s, %s, 1)
+                """,
+                (project_id, payload.question.strip(), clean_sql),
+            )
+            new_id = cur.lastrowid
+        conn.commit()
+    return {"id": new_id, "question": payload.question.strip(), "sql_query": clean_sql}
+
+
+@app.put("/admin/projects/{project_id}/learned-queries/{lq_id}", dependencies=[Depends(require_admin)])
+def update_learned_query(project_id: int, lq_id: int, payload: LearnedQueryRequest) -> dict:
+    try:
+        clean_sql = validate_readonly_sql(payload.sql_query)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"SQL tidak valid: {exc}") from exc
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE learned_queries
+                SET question = %s, sql_query = %s
+                WHERE id = %s AND project_id = %s
+                """,
+                (payload.question.strip(), clean_sql, lq_id, project_id),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Learned query not found")
+        conn.commit()
+    return {"id": lq_id, "question": payload.question.strip(), "sql_query": clean_sql}
+
+
+@app.delete("/admin/projects/{project_id}/learned-queries/{lq_id}", dependencies=[Depends(require_admin)])
+def delete_learned_query(project_id: int, lq_id: int) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM learned_queries WHERE id = %s AND project_id = %s", (lq_id, project_id))
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Learned query not found")
+        conn.commit()
+    return {"deleted": lq_id}
+
+
+@app.get("/admin/projects/{project_id}/feedback", dependencies=[Depends(require_admin)])
+def list_project_feedback(project_id: int) -> list[dict]:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, question, reply, rating, status, created_at
+                FROM chat_feedback
+                WHERE project_id = %s
+                ORDER BY status = 'open' DESC, id DESC
+                LIMIT 50
+                """,
+                (project_id,),
+            )
+            rows = cur.fetchall()
+    return list(rows)
+
+
+@app.post("/admin/projects/{project_id}/feedback/{fb_id}/resolve", dependencies=[Depends(require_admin)])
+def resolve_project_feedback(project_id: int, fb_id: int) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE chat_feedback SET status = 'resolved' WHERE id = %s AND project_id = %s",
+                (fb_id, project_id),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Feedback not found")
+        conn.commit()
+    return {"resolved": fb_id}
 
 
 @app.post("/admin/projects/{project_id}/rotate-key", dependencies=[Depends(require_admin)])

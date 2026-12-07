@@ -973,7 +973,42 @@
     }));
   }
 
-  function appendMessage(role, htmlOrText, timeStr, rawCopyText) {
+  function attachBotActions(meta, rawText, questionText) {
+    const cbtn = document.createElement("button");
+    cbtn.type = "button";
+    cbtn.className = "myai-copy-btn";
+    cbtn.textContent = "Salin";
+    cbtn.onclick = async () => {
+      await copyText(rawText);
+      cbtn.textContent = "Tersalin";
+      setTimeout(() => (cbtn.textContent = "Salin"), 1400);
+    };
+    meta.appendChild(cbtn);
+
+    if (apiKey && questionText) {
+      ["up", "down"].forEach((rating) => {
+        const fb = document.createElement("button");
+        fb.type = "button";
+        fb.className = "myai-copy-btn";
+        fb.textContent = rating === "up" ? "👍" : "👎";
+        fb.title = rating === "up" ? "Jawaban membantu" : "Kurang tepat (laporkan ke Admin)";
+        fb.onclick = async () => {
+          fb.disabled = true;
+          try {
+            await fetch(`${apiBase}/v1/feedback`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+              body: JSON.stringify({ question: questionText, reply: rawText, rating }),
+            });
+            fb.textContent = rating === "up" ? "👍 Makasih" : "👎 Tercatat";
+          } catch { fb.disabled = false; }
+        };
+        meta.appendChild(fb);
+      });
+    }
+  }
+
+  function appendMessage(role, htmlOrText, timeStr, rawCopyText, questionText) {
     const row = document.createElement("div");
     row.className = `myai-msg myai-msg-${role}`;
     const avatarSvg = role === "bot" ? SPARKLE_SVG : USER_SVG;
@@ -987,16 +1022,7 @@
     if (role === "bot") {
       bubble.innerHTML = htmlOrText;
       if (rawCopyText !== undefined) {
-        const cbtn = document.createElement("button");
-        cbtn.type = "button";
-        cbtn.className = "myai-copy-btn";
-        cbtn.textContent = "Salin";
-        cbtn.onclick = async () => {
-          await copyText(rawCopyText);
-          cbtn.textContent = "Tersalin";
-          setTimeout(() => (cbtn.textContent = "Salin"), 1400);
-        };
-        meta.appendChild(cbtn);
+        attachBotActions(meta, rawCopyText, questionText);
       }
     } else {
       bubble.textContent = htmlOrText;
@@ -1130,19 +1156,10 @@
 
       typingEl.style.display = "none";
       if (!botRow) {
-        botRow = appendMessage("bot", formatReplyHtml(finalReply), nowTimeStr(), finalReply);
+        botRow = appendMessage("bot", formatReplyHtml(finalReply), nowTimeStr(), finalReply, text);
       } else {
         bubble.innerHTML = formatReplyHtml(finalReply);
-        const cbtn = document.createElement("button");
-        cbtn.type = "button";
-        cbtn.className = "myai-copy-btn";
-        cbtn.textContent = "Salin";
-        cbtn.onclick = async () => {
-          await copyText(finalReply);
-          cbtn.textContent = "Tersalin";
-          setTimeout(() => (cbtn.textContent = "Salin"), 1400);
-        };
-        meta.appendChild(cbtn);
+        attachBotActions(meta, finalReply, text);
       }
 
       history.push({ role: "assistant", content: finalReply });
