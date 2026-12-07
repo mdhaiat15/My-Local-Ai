@@ -75,14 +75,14 @@
 
     const lines = text.split("\n");
     const out = [];
-    let inUl = false, inOl = false, inTable = false;
+    let inUl = false, inOl = false, tableHeaders = null;
 
     const closeLists = () => {
       if (inUl) { out.push("</ul>"); inUl = false; }
       if (inOl) { out.push("</ol>"); inOl = false; }
     };
     const closeTable = () => {
-      if (inTable) { out.push("</tbody></table></div>"); inTable = false; }
+      tableHeaders = null;
     };
     const inlineFmt = (s) => {
       let r = escapeHtml(s);
@@ -119,12 +119,22 @@
         closeLists();
         const cells = trimmed.slice(1, -1).split("|").map((c) => c.trim());
         if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
-        if (!inTable) {
-          out.push('<div class="myai-table-wrap"><table class="myai-table"><thead><tr>' +
-            cells.map((c) => `<th>${inlineFmt(c)}</th>`).join("") + "</tr></thead><tbody>");
-          inTable = true;
+        if (!tableHeaders) {
+          tableHeaders = cells;
         } else {
-          out.push("<tr>" + cells.map((c) => `<td>${inlineFmt(c)}</td>`).join("") + "</tr>");
+          const cardTitle = cells[0] || "-";
+          const rowsHtml = [];
+          for (let ci = 1; ci < cells.length; ci++) {
+            const label = tableHeaders[ci] || `Kolom ${ci + 1}`;
+            const val = cells[ci] || "-";
+            rowsHtml.push(
+              `<div class="myai-data-kv"><span class="myai-kv-k">${inlineFmt(label)}</span>` +
+              `<span class="myai-kv-v">${formatBadgeValue(val)}</span></div>`
+            );
+          }
+          out.push(
+            `<div class="myai-data-card"><div class="myai-data-card-title">${inlineFmt(cardTitle)}</div>${rowsHtml.join("")}</div>`
+          );
         }
         continue;
       } else {

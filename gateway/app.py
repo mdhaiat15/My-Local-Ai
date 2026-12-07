@@ -475,7 +475,11 @@ async def chat(
                 embed_model=settings.embed_model,
             )
 
-    effective_prompt = project["system_prompt"]
+    effective_prompt = (
+        f"{project['system_prompt']}\n\n"
+        "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
+        "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
+    )
     if rag_chunks:
         rag_context = "\n\n".join(f"[{i+1}] {c}" for i, c in enumerate(rag_chunks))
         effective_prompt = (
@@ -605,7 +609,11 @@ async def chat_stream(
                     embed_model=settings.embed_model,
                 )
 
-        effective_prompt = project["system_prompt"]
+        effective_prompt = (
+            f"{project['system_prompt']}\n\n"
+            "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
+            "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
+        )
         if rag_chunks:
             rag_context = "\n\n".join(f"[{i+1}] {c}" for i, c in enumerate(rag_chunks))
             effective_prompt = (

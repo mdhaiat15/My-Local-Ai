@@ -733,7 +733,7 @@ def _build_answer_messages(system_prompt: str, messages: list[dict[str, str]], r
                 "4. Awali 1 kalimat jumlah temuan, lalu buat **1 card `###` TERPISAH untuk SETIAP baris data** (maks 10 card):\n"
                 "### <Nilai Utama>\n- <Label>: <Nilai>\n"
                 "(Jika ada min_stock dan stok <= min_stock, tulis Status: Menipis. Jangan ulangi judul di baris `- Label: Nilai`.)\n"
-                "5. Jika hanya angka tunggal/ringkasan, jawab dengan paragraf singkat. Jangan sebut kata SQL/query/tabel."
+                "5. Jika hanya angka tunggal/ringkasan, jawab dengan paragraf singkat. Jangan sebut kata SQL/query/tabel. DILARANG menggunakan tabel Markdown (`| ...`)."
             ),
         },
         *last_only,
