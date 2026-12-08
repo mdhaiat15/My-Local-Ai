@@ -4,6 +4,8 @@
     (scriptEl && scriptEl.dataset.apiBase) ||
     (scriptEl && scriptEl.src ? new URL(scriptEl.src, window.location.href).origin : window.location.origin);
   const chatUrl = (scriptEl && scriptEl.dataset.chatUrl) || `${apiBase}/v1/chat`;
+  const configUrl = (scriptEl && scriptEl.dataset.configUrl) || `${apiBase}/v1/widget/config`;
+  const feedbackUrl = (scriptEl && scriptEl.dataset.feedbackUrl) || `${apiBase}/v1/feedback`;
   const apiKey = (scriptEl && scriptEl.dataset.apiKey) || (scriptEl && scriptEl.dataset.chatUrl ? "" : "demo-key-123");
 
   const config = {
@@ -1126,7 +1128,7 @@
         fb.onclick = async () => {
           fb.disabled = true;
           try {
-            await fetch(`${apiBase}/v1/feedback`, {
+            await fetch(feedbackUrl, {
               method: "POST",
               headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
               body: JSON.stringify({ question: questionText, reply: rawText, rating }),
@@ -1225,8 +1227,8 @@
       const headers = { "Content-Type": "application/json" };
       if (apiKey) headers["X-API-Key"] = apiKey;
 
-      const useStream = chatUrl.endsWith("/v1/chat");
-      const targetUrl = useStream ? `${apiBase}/v1/chat/stream` : chatUrl;
+      const useStream = chatUrl.endsWith("/v1/chat") || /stream/i.test(chatUrl);
+      const targetUrl = chatUrl.endsWith("/v1/chat") ? `${apiBase}/v1/chat/stream` : chatUrl;
       const res = await fetch(targetUrl, {
         method: "POST",
         headers,
@@ -1336,7 +1338,7 @@
   renderChat();
 
   if (apiKey) {
-    fetch(`${apiBase}/v1/widget/config`, { headers: { "X-API-Key": apiKey } })
+    fetch(configUrl, { headers: apiKey ? { "X-API-Key": apiKey } : {} })
       .then((r) => (r.ok ? r.json() : null))
       .then((remoteCfg) => {
         if (remoteCfg) {
