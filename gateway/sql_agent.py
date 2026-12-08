@@ -199,6 +199,40 @@ def run_readonly_query(db_dsn: str, sql: str) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+_STATUS_CODE_LABELS: dict[int, str] = {
+    0: "Inactive",
+    1: "New",
+    2: "Edit",
+    3: "Process",
+    4: "Approved",
+    5: "Disapproved",
+    6: "Canceled",
+    7: "Posted",
+    8: "Closed",
+    9: "Deleted",
+    10: "Audit",
+    11: "View",
+    12: "Rejected",
+    13: "Cash",
+    14: "Unlock",
+    15: "Print",
+}
+
+
+def _map_status_value(col_name: str, val: Any) -> Any:
+    kl = col_name.lower()
+    if kl == "status" or kl.endswith("_status") or kl.startswith("status_"):
+        if isinstance(val, bool):
+            return val
+        try:
+            code = int(str(val).strip())
+            if code in _STATUS_CODE_LABELS:
+                return _STATUS_CODE_LABELS[code]
+        except Exception:
+            pass
+    return val
+
+
 def _sanitize_rows_for_llm(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Strip internal primary/foreign key IDs while keeping business codes (po_code, pr_code, item_code)."""
     sanitized: list[dict[str, Any]] = []
@@ -213,7 +247,7 @@ def _sanitize_rows_for_llm(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 or _SENSITIVE_COL_RE.search(kl)
             ):
                 continue
-            clean_row[k] = v
+            clean_row[k] = _map_status_value(k, v)
         sanitized.append(clean_row if clean_row else row)
     return sanitized
 
@@ -293,6 +327,7 @@ def _find_cached_sql(conn, project_id: int, question: str) -> str | None:
 def _format_cell_value(key: str, val: Any) -> str:
     if val is None or str(val).strip() == "":
         return "-"
+    val = _map_status_value(key, val)
     k = key.lower()
     s = str(val).strip()
     is_money = any(tok in k for tok in ("harga", "price", "cost", "nilai", "amount", "total_harga", "totalgrand"))

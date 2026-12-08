@@ -94,13 +94,13 @@
 
     const formatBadgeValue = (val) => {
       const low = val.trim().toLowerCase();
-      if (/^(approved|selesai|done|lunas|aktif|ready|ok)$/.test(low)) {
+      if (/^(approved|posted|closed|selesai|done|lunas|aktif|ready|ok)$/.test(low)) {
         return `<span class="myai-badge myai-badge-ok">${inlineFmt(val)}</span>`;
       }
-      if (/^(pending|menunggu|draft|proses|partial)$/.test(low)) {
+      if (/^(new|edit|process|pending|menunggu|draft|proses|partial)$/.test(low)) {
         return `<span class="myai-badge myai-badge-warn">${inlineFmt(val)}</span>`;
       }
-      if (/^(menipis|habis|kosong|rejected|batal|cancelled|nonaktif)$/.test(low)) {
+      if (/^(menipis|habis|kosong|rejected|disapproved|batal|canceled|cancelled|deleted|inactive|nonaktif)$/.test(low)) {
         return `<span class="myai-badge myai-badge-err">${inlineFmt(val)}</span>`;
       }
       return inlineFmt(val);
