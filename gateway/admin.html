@@ -599,7 +599,7 @@
               Salin snippet <code>&lt;script&gt;</code> dari tombol <strong>Salin Script</strong> pada menu <strong>Projek &amp; Klien</strong>, lalu tempel sebelum <code>&lt;/body&gt;</code> di aplikasi klien.
             </p>
             <p style="font-size:13px;color:var(--muted);margin-bottom:0;">
-              Jika klien berlangganan fitur baca database live, minta klien membuat 1 user PostgreSQL <code>ai_readonly</code> (izin <code>SELECT</code> saja + <code>statement_timeout = '5s'</code>) dan masukkan DSN-nya di form Edit Klien.
+              Jika klien berlangganan fitur baca database live, minta klien membuat 1 user read-only <code>ai_readonly</code> (izin <code>SELECT</code> saja) pada database-nya (<strong>PostgreSQL</strong>, <strong>MySQL / MariaDB</strong>, atau <strong>SQL Server / MSSQL</strong>) dan masukkan DSN-nya di form Tambah/Edit Klien.
             </p>
           </div>
         </section>
@@ -625,9 +625,9 @@
           <input id="f-limit" type="number" value="500000" min="1000" required />
         </div>
         <div>
-          <label for="f-dsn">PostgreSQL DSN Read-Only (Opsional)</label>
-          <input id="f-dsn" type="text" placeholder="postgresql://ai_readonly:pass@host:5432/dbname" />
-          <div id="f-dsn-hint" style="font-size:11px;color:var(--muted);margin-top:3px;">Kosongkan saat edit jika tidak ingin mengubah DSN.</div>
+          <label for="f-dsn">Database DSN Read-Only (Opsional — PostgreSQL / MySQL / MariaDB / MSSQL)</label>
+          <input id="f-dsn" type="text" placeholder="postgresql://... | mysql://... | mariadb://... | mssql://..." />
+          <div id="f-dsn-hint" style="font-size:11px;color:var(--muted);margin-top:3px;">Format: <code>postgresql://user:pass@host:5432/db</code>, <code>mysql://user:pass@host:3306/db</code>, <code>mariadb://...</code>, atau <code>mssql://user:pass@host:1433/db</code>. Kosongkan saat edit jika tidak ingin mengubah DSN.</div>
         </div>
         <div>
           <label for="f-prompt">System Prompt &amp; Knowledge Singkat</label>

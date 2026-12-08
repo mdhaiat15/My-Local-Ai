@@ -30,6 +30,7 @@ from gateway.sql_agent import (
     generate_verified_sql,
     run_readonly_query,
     stream_sql_agent,
+    _detect_db_dialect,
     validate_readonly_sql,
 )
 from gateway.templates_kb import build_sample_docx, build_sample_pdf
@@ -866,7 +867,7 @@ def test_learned_query(project_id: int, payload: TestSqlRequest) -> dict:
     if not proj.get("db_dsn"):
         raise HTTPException(status_code=400, detail="Project ini belum memiliki db_dsn")
     try:
-        clean_sql = validate_readonly_sql(payload.sql_query)
+        clean_sql = validate_readonly_sql(payload.sql_query, dialect=_detect_db_dialect(proj["db_dsn"]))
         rows = run_readonly_query(proj["db_dsn"], clean_sql)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"SQL error: {exc}") from exc

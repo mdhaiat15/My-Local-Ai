@@ -5,18 +5,49 @@ import json
 import re
 import time
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 import httpx
 import psycopg
 from psycopg.rows import dict_row
+import pymysql
+import pymysql.cursors
 
 _SCHEMA_CACHE: dict[str, tuple[float, tuple[dict[str, list[str]], list[str]]]] = {}
 _SCHEMA_TTL_SECONDS = 300.0
 
 _FORBIDDEN_SQL_RE = re.compile(
-    r"\b(insert|update|delete|drop|alter|truncate|grant|revoke|create|copy|execute|call|do|pg_sleep|pg_read_file)\b",
+    r"\b(insert|update|delete|drop|alter|truncate|grant|revoke|create|copy|execute|exec|call|do|pg_sleep|pg_read_file|sleep|waitfor|load_file|outfile)\b",
     re.IGNORECASE,
 )
+
+
+def _detect_db_dialect(db_dsn: str) -> str:
+    low = (db_dsn or "").strip().lower()
+    if low.startswith(("mysql://", "mariadb://")):
+        return "mysql"
+    if low.startswith(("mssql://", "sqlserver://")):
+        return "mssql"
+    return "postgresql"
+
+
+def _parse_dsn(db_dsn: str) -> dict[str, Any]:
+    u = urlparse(db_dsn.strip())
+    return {
+        "host": u.hostname or "127.0.0.1",
+        "port": u.port,
+        "user": unquote(u.username) if u.username else "",
+        "password": unquote(u.password) if u.password else "",
+        "database": unquote(u.path.lstrip("/")) if u.path else "",
+    }
+
+
+def _dialect_meta(dialect: str) -> tuple[str, str, str]:
+    if dialect == "mysql":
+        return ("MySQL / MariaDB", "LIMIT 3", "LIKE")
+    if dialect == "mssql":
+        return ("Microsoft SQL Server (T-SQL)", "SELECT TOP 3 ...", "LIKE")
+    return ("PostgreSQL", "LIMIT 3", "ILIKE")
 
 _NEEDS_DB_RE = re.compile(
     r"\b(tampilkan|cari|cek|berapa|jumlah|daftar|list|stok|stock|po|pr|grn|"
@@ -44,47 +75,135 @@ def _get_accessible_schema(db_dsn: str) -> tuple[dict[str, list[str]], list[str]
     if cached and (now - cached[0]) < _SCHEMA_TTL_SECONDS:
         return cached[1]
 
-    col_query = """
-        SELECT c.table_name, c.column_name
-        FROM information_schema.columns c
-        JOIN information_schema.tables t
-          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-        WHERE c.table_schema = 'public'
-          AND t.table_type IN ('BASE TABLE', 'VIEW')
-          AND has_column_privilege(current_user, quote_ident(c.table_schema) || '.' || quote_ident(c.table_name), c.column_name, 'SELECT')
-        ORDER BY c.table_name, c.ordinal_position
-    """
-    fk_query = """
-        SELECT
-            kcu.table_name AS src_table,
-            kcu.column_name AS src_col,
-            ccu.table_name AS dst_table,
-            ccu.column_name AS dst_col
-        FROM information_schema.table_constraints tc
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name = kcu.constraint_name
-         AND tc.table_schema = kcu.table_schema
-        JOIN information_schema.constraint_column_usage ccu
-          ON ccu.constraint_name = tc.constraint_name
-         AND ccu.table_schema = tc.table_schema
-        WHERE tc.constraint_type = 'FOREIGN KEY'
-          AND tc.table_schema = 'public'
-        ORDER BY kcu.table_name, kcu.column_name
-    """
+    dialect = _detect_db_dialect(db_dsn)
     tables: dict[str, list[str]] = {}
     fks: list[str] = []
-    with psycopg.connect(db_dsn, connect_timeout=5) as conn:
-        with conn.cursor() as cur:
-            cur.execute(col_query)
-            for table_name, col_name in cur.fetchall():
-                tables.setdefault(table_name, []).append(col_name)
-            try:
-                cur.execute(fk_query)
-                for src_t, src_c, dst_t, dst_c in cur.fetchall():
-                    if src_t in tables and dst_t in tables:
-                        fks.append(f"{src_t}.{src_c} -> {dst_t}.{dst_c}")
-            except Exception:
-                pass
+
+    if dialect == "mysql":
+        cfg = _parse_dsn(db_dsn)
+        conn = pymysql.connect(
+            host=cfg["host"],
+            port=cfg["port"] or 3306,
+            user=cfg["user"],
+            password=cfg["password"],
+            database=cfg["database"],
+            connect_timeout=5,
+            read_timeout=10,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT TABLE_NAME, COLUMN_NAME
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                    ORDER BY TABLE_NAME, ORDINAL_POSITION
+                    """
+                )
+                for table_name, col_name in cur.fetchall():
+                    tables.setdefault(table_name, []).append(col_name)
+                try:
+                    cur.execute(
+                        """
+                        SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+                        FROM information_schema.KEY_COLUMN_USAGE
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND REFERENCED_TABLE_NAME IS NOT NULL
+                        ORDER BY TABLE_NAME, COLUMN_NAME
+                        """
+                    )
+                    for src_t, src_c, dst_t, dst_c in cur.fetchall():
+                        if src_t in tables and dst_t in tables:
+                            fks.append(f"{src_t}.{src_c} -> {dst_t}.{dst_c}")
+                except Exception:
+                    pass
+        finally:
+            conn.close()
+    elif dialect == "mssql":
+        try:
+            import pymssql  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError("Driver pymssql belum terpasang di server. Jalankan: pip install pymssql") from exc
+        cfg = _parse_dsn(db_dsn)
+        conn = pymssql.connect(
+            server=cfg["host"],
+            port=cfg["port"] or 1433,
+            user=cfg["user"],
+            password=cfg["password"],
+            database=cfg["database"],
+            login_timeout=5,
+            timeout=10,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT TABLE_NAME, COLUMN_NAME
+                    FROM INFORMATION_SCHEMA.COLUMNS
+                    WHERE TABLE_CATALOG = DB_NAME()
+                    ORDER BY TABLE_NAME, ORDINAL_POSITION
+                    """
+                )
+                for table_name, col_name in cur.fetchall():
+                    tables.setdefault(table_name, []).append(col_name)
+                try:
+                    cur.execute(
+                        """
+                        SELECT tp.name, cp.name, tr.name, cr.name
+                        FROM sys.foreign_key_columns fkc
+                        JOIN sys.tables tp ON fkc.parent_object_id = tp.object_id
+                        JOIN sys.columns cp ON fkc.parent_object_id = cp.object_id AND fkc.parent_column_id = cp.column_id
+                        JOIN sys.tables tr ON fkc.referenced_object_id = tr.object_id
+                        JOIN sys.columns cr ON fkc.referenced_object_id = cr.object_id AND fkc.referenced_column_id = cr.column_id
+                        """
+                    )
+                    for src_t, src_c, dst_t, dst_c in cur.fetchall():
+                        if src_t in tables and dst_t in tables:
+                            fks.append(f"{src_t}.{src_c} -> {dst_t}.{dst_c}")
+                except Exception:
+                    pass
+        finally:
+            conn.close()
+    else:
+        col_query = """
+            SELECT c.table_name, c.column_name
+            FROM information_schema.columns c
+            JOIN information_schema.tables t
+              ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+            WHERE c.table_schema = 'public'
+              AND t.table_type IN ('BASE TABLE', 'VIEW')
+              AND has_column_privilege(current_user, quote_ident(c.table_schema) || '.' || quote_ident(c.table_name), c.column_name, 'SELECT')
+            ORDER BY c.table_name, c.ordinal_position
+        """
+        fk_query = """
+            SELECT
+                kcu.table_name AS src_table,
+                kcu.column_name AS src_col,
+                ccu.table_name AS dst_table,
+                ccu.column_name AS dst_col
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_name = kcu.constraint_name
+             AND tc.table_schema = kcu.table_schema
+            JOIN information_schema.constraint_column_usage ccu
+              ON ccu.constraint_name = tc.constraint_name
+             AND ccu.table_schema = tc.table_schema
+            WHERE tc.constraint_type = 'FOREIGN KEY'
+              AND tc.table_schema = 'public'
+            ORDER BY kcu.table_name, kcu.column_name
+        """
+        with psycopg.connect(db_dsn, connect_timeout=5) as conn:
+            with conn.cursor() as cur:
+                cur.execute(col_query)
+                for table_name, col_name in cur.fetchall():
+                    tables.setdefault(table_name, []).append(col_name)
+                try:
+                    cur.execute(fk_query)
+                    for src_t, src_c, dst_t, dst_c in cur.fetchall():
+                        if src_t in tables and dst_t in tables:
+                            fks.append(f"{src_t}.{src_c} -> {dst_t}.{dst_c}")
+                except Exception:
+                    pass
 
     result = (tables, fks)
     _SCHEMA_CACHE[db_dsn] = (now, result)
@@ -140,7 +259,7 @@ def get_schema_summary(db_dsn: str, question: str = "", system_prompt: str = "")
     return "\n".join(lines)
 
 
-def validate_readonly_sql(raw_sql: str) -> str:
+def validate_readonly_sql(raw_sql: str, dialect: str = "postgresql") -> str:
     sql = raw_sql.strip()
     sql = re.sub(r"^```(?:sql)?\s*", "", sql, flags=re.IGNORECASE)
     sql = re.sub(r"\s*```$", "", sql).strip()
@@ -155,15 +274,37 @@ def validate_readonly_sql(raw_sql: str) -> str:
     if _FORBIDDEN_SQL_RE.search(sql):
         raise ValueError("Forbidden SQL keyword detected")
 
-    if not re.search(r"\blimit\s+\d+\b", sql, re.IGNORECASE):
-        sql = f"{sql} LIMIT 10"
+    if dialect == "mssql":
+        m_lim = re.search(r"\blimit\s+(\d+)\b", sql, re.IGNORECASE)
+        lim_n = min(int(m_lim.group(1)), 10) if m_lim else 10
+        if m_lim:
+            sql = re.sub(r"\s*\blimit\s+\d+\b", "", sql, flags=re.IGNORECASE).strip()
+        if re.search(r"\btop\s+\d+\b", sql, re.IGNORECASE):
+            sql = re.sub(
+                r"\btop\s+(\d+)\b",
+                lambda m: f"TOP {min(int(m.group(1)), 10)}",
+                sql,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        elif not re.search(r"\bfetch\s+next\b", sql, re.IGNORECASE):
+            sql = re.sub(
+                r"^(select\s+(?:distinct\s+)?)",
+                rf"\1TOP {lim_n} ",
+                sql,
+                count=1,
+                flags=re.IGNORECASE,
+            )
     else:
-        sql = re.sub(
-            r"\blimit\s+(\d+)\b",
-            lambda m: f"LIMIT {min(int(m.group(1)), 10)}",
-            sql,
-            flags=re.IGNORECASE,
-        )
+        if not re.search(r"\blimit\s+\d+\b", sql, re.IGNORECASE):
+            sql = f"{sql} LIMIT 10"
+        else:
+            sql = re.sub(
+                r"\blimit\s+(\d+)\b",
+                lambda m: f"LIMIT {min(int(m.group(1)), 10)}",
+                sql,
+                flags=re.IGNORECASE,
+            )
     return sql
 
 
@@ -191,7 +332,50 @@ def _split_multiword_ilike(sql: str) -> str | None:
 
 
 def run_readonly_query(db_dsn: str, sql: str) -> list[dict[str, Any]]:
-    safe_sql = validate_readonly_sql(sql)
+    dialect = _detect_db_dialect(db_dsn)
+    safe_sql = validate_readonly_sql(sql, dialect=dialect)
+    if dialect == "mysql":
+        cfg = _parse_dsn(db_dsn)
+        conn = pymysql.connect(
+            host=cfg["host"],
+            port=cfg["port"] or 3306,
+            user=cfg["user"],
+            password=cfg["password"],
+            database=cfg["database"],
+            connect_timeout=5,
+            read_timeout=10,
+            cursorclass=pymysql.cursors.DictCursor,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(safe_sql)
+                rows = cur.fetchmany(10)
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+    if dialect == "mssql":
+        try:
+            import pymssql  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError("Driver pymssql belum terpasang di server. Jalankan: pip install pymssql") from exc
+        cfg = _parse_dsn(db_dsn)
+        conn = pymssql.connect(
+            server=cfg["host"],
+            port=cfg["port"] or 1433,
+            user=cfg["user"],
+            password=cfg["password"],
+            database=cfg["database"],
+            login_timeout=5,
+            timeout=10,
+            as_dict=True,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(safe_sql)
+                rows = cur.fetchmany(10)
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
     with psycopg.connect(db_dsn, connect_timeout=5, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             cur.execute(safe_sql)
@@ -522,6 +706,8 @@ async def _prepare_sql_or_direct(
         if ans.strip():
             return "direct", ans, int(u_sop.get("prompt_tokens", 0)), int(u_sop.get("completion_tokens", 0)), None
 
+    dialect = _detect_db_dialect(db_dsn)
+    dialect_label, limit_hint, like_op = _dialect_meta(dialect)
     schema_summary = get_schema_summary(db_dsn, schema_query, system_prompt)
     learned = _get_learned_examples(db_conn, project_id, schema_query)
     learned_block = ""
@@ -533,15 +719,15 @@ async def _prepare_sql_or_direct(
 
     planner_system = (
         f"{system_prompt}{learned_block}\n\n"
-        "Anda terhubung ke database PostgreSQL (READ-ONLY). Daftar tabel dan kolom PERSIS:\n"
+        f"Anda terhubung ke database {dialect_label} (READ-ONLY). Daftar tabel dan kolom PERSIS:\n"
         f"{schema_summary}\n\n"
         "ATURAN WAJIB:\n"
         "1. Jika pertanyaan butuh data database, balas HANYA dengan JSON: "
-        '{"sql": "SELECT ... LIMIT 3"}\n'
-        "2. Jika user tidak menyebut jumlah angka tertentu (misal 'tampilkan PO terbaru', 'tampilkan supplier'), gunakan LIMIT 3. Jika user menyebut angka, maksimal LIMIT 10.\n"
+        f'{{"sql": "SELECT ... {limit_hint}"}}\n'
+        f"2. Jika user tidak menyebut jumlah angka tertentu, batasi 3 baris ({limit_hint}). Jika user menyebut angka, maksimal 10 baris.\n"
         "3. HANYA gunakan nama tabel dan kolom yang tertulis di daftar di atas. JANGAN menebak nama kolom.\n"
-        "4. Gunakan JOIN sesuai Relasi JOIN agar hasil lengkap (misal nama barang, satuan/UOM, gudang/lokasi, nama supplier, harga/moving avg cost, tanggal, status).\n"
-        "5. Jika user mencari nama barang/supplier multi-kata (misal 'kertas a4'), pecah kata kunci dengan AND (contoh: nama ILIKE '%kertas%' AND nama ILIKE '%a4%').\n"
+        "4. Gunakan JOIN sesuai Relasi JOIN agar hasil lengkap dan mudah dipahami manusia.\n"
+        f"5. Jika user mencari nama barang/entitas multi-kata (misal 'kertas a4'), pecah kata kunci dengan AND (contoh: nama {like_op} '%kertas%' AND nama {like_op} '%a4%').\n"
         "6. Jika pertanyaan tidak butuh database (misal penjelasan/SOP/alur/kemampuan asisten), jawab langsung dengan paragraf rapi dan poin terstruktur dalam Bahasa Indonesia TANPA menyebut kata 'SQL', 'SELECT', 'query', atau nama tabel teknis. Jika user bertanya apakah Anda bisa membuat/mengubah/hapus data (seperti buat PO/PR), jawab JUJUR bahwa saat ini Anda hanya bisa membaca data & menjelaskan alurnya (belum bisa membuat/mengubah transaksi langsung)."
     )
 
@@ -691,6 +877,8 @@ async def generate_verified_sql(
     project_id: int = 0,
 ) -> dict[str, Any]:
     """Generate a read-only PostgreSQL query via LLM and verify it against db_dsn (with 1 self-repair retry)."""
+    dialect = _detect_db_dialect(db_dsn)
+    dialect_label, limit_hint, like_op = _dialect_meta(dialect)
     schema_summary = get_schema_summary(db_dsn, question, system_prompt)
     learned = _get_learned_examples(db_conn, project_id, question)
     learned_block = ""
@@ -700,15 +888,15 @@ async def generate_verified_sql(
 
     planner_system = (
         f"{system_prompt}{learned_block}\n\n"
-        "Anda adalah generator SQL PostgreSQL (READ-ONLY). Daftar tabel dan kolom PERSIS:\n"
+        f"Anda adalah generator SQL {dialect_label} (READ-ONLY). Daftar tabel dan kolom PERSIS:\n"
         f"{schema_summary}\n\n"
         "ATURAN WAJIB:\n"
-        '1. Balas HANYA dengan JSON valid: {"sql": "SELECT ... LIMIT 5"}\n'
+        f'1. Balas HANYA dengan JSON valid: {{"sql": "SELECT ... {limit_hint}"}}\n'
         "2. HANYA gunakan nama tabel dan kolom yang tertulis di daftar di atas.\n"
         "3. Gunakan JOIN yang sesuai agar hasilnya informatif dan manusiawi; bila menghitung jumlah dokumen saat JOIN detail, gunakan COUNT(DISTINCT ...).\n"
         "4. Ikuti PERSIS kode status dan relasi tabel pada system prompt (jangan mengarang angka status).\n"
-        "5. Untuk pencarian nama barang/entitas multi-kata, gunakan wildcard antar kata (mis. ILIKE '%kertas%a4%').\n"
-        "6. Maksimal LIMIT 10."
+        f"5. Untuk pencarian nama barang/entitas multi-kata, gunakan wildcard antar kata (mis. {like_op} '%kertas%a4%').\n"
+        "6. Maksimal 10 baris."
     )
     endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {llm_api_key}"}
@@ -740,7 +928,7 @@ async def generate_verified_sql(
             continue
 
         try:
-            clean_sql = validate_readonly_sql(raw_sql)
+            clean_sql = validate_readonly_sql(raw_sql, dialect=dialect)
             rows = run_readonly_query(db_dsn, clean_sql)
             return {"ok": True, "sql_query": clean_sql, "row_count": len(rows), "rows": _sanitize_rows_for_llm(rows[:5])}
         except Exception as exc:
