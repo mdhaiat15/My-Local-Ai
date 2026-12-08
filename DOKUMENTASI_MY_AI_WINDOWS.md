@@ -1,0 +1,189 @@
+# Dokumentasi Lengkap — My AI Server (Windows Remote `D-SHARINGPRO`)
+
+Dokumen ini berisi spesifikasi teknis, arsitektur layanan, daftar lengkap menu & fitur (Chat Global, Dashboard Admin, Floating Widget, SQL Agent, RAG), serta panduan integrasi **My AI** yang berjalan di server Windows Remote **`D-SHARINGPRO`**.
+
+---
+
+## 1. Alamat Akses Utama
+
+| Layanan | URL Publik | Keterangan |
+|---|---|---|
+| **Chat Global (Umum)** | `http://103.152.141.126:8080/` | Portal chat AI bebas untuk diskusi umum (tanpa API key project) |
+| **Dashboard Admin** | `http://103.152.141.126:8080/admin` | Panel manajemen multi-project, Knowledge Base, Learned SQL, Widget, & Usage |
+| **Halaman Demo Widget** | `http://103.152.141.126:8080/demo` | Halaman uji coba embed floating widget |
+| **Script Widget Klien** | `http://103.152.141.126:8080/widget.js` | File JavaScript embeddable untuk aplikasi web klien |
+| **Health Check** | `http://103.152.141.126:8080/health` | Endpoint pemantauan status gateway (`HTTP 200`) |
+| **Akses Remote (Tailscale)** | `100.72.146.3` (SSH `administrator@100.72.146.3`) | Jalur manajemen internal & SSH tunnel database |
+
+---
+
+## 2. Spesifikasi Server Windows (`D-SHARINGPRO`)
+
+### A. Spesifikasi Hardware & Sistem Operasi
+| Komponen | Spesifikasi Terverifikasi |
+|---|---|
+| **Hostname / Peran** | `D-SHARINGPRO` (PC Kantor + Server AI Lokal) |
+| **Sistem Operasi** | Microsoft Windows 11 Pro (`10.0.26300`) |
+| **Prosesor (CPU)** | Intel Core i7-9700K @ 3.60GHz (8 Cores / 8 Threads) |
+| **Memori (RAM)** | 15,8 GB (16 GB) |
+| **Kartu Grafis (GPU)** | NVIDIA GeForce GTX 1660 Ti — **6.144 MiB (6 GB VRAM)**, Driver `610.60` |
+| **Penyimpanan (`C:`)** | 460,1 GB total (`~313,7 GB` tersedia) |
+
+### B. Stack Software & AI Engine
+| Komponen | Detail | Lokasi / Port |
+|---|---|---|
+| **LLM Engine** | `llama.cpp` (`llama-server` / `MonsteraLlama8080`) | `127.0.0.1:8081` |
+| **Model AI Aktif** | `Qwen3.5-4B-Q4_K_M.gguf` (4,2B parameter, ~3,02 GB, quant `Q4_K - Medium`, context window `16.128` token, multimodal text/image/video) | `C:\Monstera-AI\MODELS\Qwen3.5-4B-Vision\` |
+| **API Gateway** | Python `3.12.10` + FastAPI + Uvicorn (`MyAIGateway` Scheduled Task) | `0.0.0.0:8080` (`C:\MyAI\app\`) |
+| **Database Internal AI** | **MariaDB `13.1.2-MariaDB`** (database `my_ai`: tabel `projects`, `knowledge_chunks`, `learned_queries`, `usage_logs`, `feedback`) | `127.0.0.1:3306` (`C:\MyAI\mariadb-data`) |
+| **Jaringan Internal** | Tailscale VPN + OpenSSH Server | `100.72.146.3:22` |
+
+---
+
+## 3. Arsitektur Sistem
+
+```mermaid
+flowchart LR
+    User["Browser User / Web Klien<br/>(TPD Lokal, Staging, dll.)"]
+    GW["MyAIGateway (:8080)<br/>FastAPI + Uvicorn<br/>(Windows D-SHARINGPRO)"]
+    DBAI["MariaDB (:3306)<br/>DB: my_ai<br/>(Projects, RAG, Learned SQL, Logs)"]
+    LLM["llama-server (:8081)<br/>Qwen3.5-4B-Q4_K_M<br/>(GPU GTX 1660 Ti)"]
+    PG["PostgreSQL Klien (READ-ONLY)<br/>via SSH Tunnel / Private Network<br/>(:5432 Lokal / :5433 Staging)"]
+
+    User -->|"widget.js / SSE /v1/chat/stream"| GW
+    GW -->|"Cache, RAG, Config, Logs"| DBAI
+    GW -->|"Plan SQL & Susun Jawaban"| LLM
+    GW -->|"SELECT Read-Only (ai_readonly)"| PG
+```
+
+### Alur Kerja Saat User Bertanya
+1. **Answer Cache (In-Memory)**: jika kalimat persis sama baru saja ditanyakan, langsung dibalas dalam hitungan milidetik.
+2. **SQL Cache + Core-Intent Matching (`learned_queries`)**:
+   - Jika pertanyaan (atau himpunan kata kunci intinya setelah membuang kata pengisi seperti *tolong, dong, saat ini, terkini* dan menyamakan sinonim dasar) cocok dengan query terverifikasi di `learned_queries`:
+   - Gateway **melewati pencarian RAG**, langsung menjalankan SQL ke PostgreSQL klien, dan memformat hasil secara instan (**Instant Card Formatter**, 0 panggilan LLM, ~0,6–1,2 detik via internet dengan data live).
+3. **Jalur LLM Penuh + Auto-Learn**:
+   - Jika pertanyaan benar-benar baru, gateway mengambil skema tabel relevan (dan chunk RAG untuk pertanyaan SOP/panduan), meminta LLM menyusun query `SELECT` read-only (atau langsung menjawab jika pertanyaan SOP), menjalankan query dengan 1× *auto-retry* bila ada error, lalu streaming jawaban via SSE (`event: status` → `event: delta` → `event: done`).
+   - Query SQL yang sukses mengembalikan data otomatis disimpan ke `learned_queries` agar pertanyaan berikutnya jauh lebih cepat.
+
+---
+
+## 4. Menu, Halaman, & Fitur Lengkap
+
+### A. Chat Global (`GET /` — `widget/chat.html`)
+Halaman chat AI mandiri bergaya modern untuk diskusi umum (brainstorming, merangkum teks, tanya-jawab bebas) tanpa memerlukan API key project tertentu.
+- Menggunakan endpoint `POST /v1/general/chat/stream` (streaming SSE kata per kata).
+- Terpisah sepenuhnya dari database dan dokumen milik klien (tidak mengakses `db_dsn` project mana pun).
+
+### B. Dashboard Admin (`GET /admin` — `gateway/admin.html`)
+Panel kontrol terpusat berbasis web (dilindungi header `X-Admin-Key`) untuk mengelola seluruh klien/project secara multi-tenant:
+
+1. **Manajemen Project (`GET/POST/PATCH/DELETE /admin/projects`)**
+   - Tambah, edit, aktif/nonaktifkan, atau hapus project klien.
+   - Kelola `system_prompt`, `db_dsn` (password otomatis disembunyikan/masked di tampilan), kuota token bulanan, dan rotasi API key (`POST /admin/projects/{id}/rotate-key`).
+   - Tersedia tombol salin snippet `<script>` integrasi siap tempel.
+2. **Knowledge Base / RAG (`GET/POST/DELETE /admin/projects/{id}/knowledge`)**
+   - Upload dokumen SOP, panduan, katalog, atau FAQ dalam format **`.pdf`**, **`.docx`**, **`.txt`**, **`.md`**, dan **`.html`**.
+   - Dilengkapi **AI Document Verifier** untuk mencegah kebocoran rahasia/kredensial.
+   - Tersedia **3 Template Knowledge Base siap unduh** (`GET /admin/knowledge-template/{fmt}`: `.md` ERP, `.docx` Travel, `.pdf` Toko Online).
+   - Terisolasi ketat per `project_id`.
+3. **Learned Queries / Golden SQL (`GET/POST/DELETE /admin/projects/{id}/learned-queries`)**
+   - Melihat, menambah, menguji, dan menghapus pasangan `(pertanyaan → SQL terverifikasi)`.
+   - **Test SQL (`POST .../learned-queries/test`)**: uji eksekusi query langsung ke `db_dsn` read-only dengan preview baris hasil.
+   - **`✨ Generate SQL dengan AI` (`POST .../learned-queries/generate`)**: cukup ketik pertanyaan bahasa Indonesia, AI otomatis membuat query PostgreSQL sesuai skema + `system_prompt` + aturan ketat (`COUNT(DISTINCT ...)`, wildcard multi-kata `ILIKE '%kata1%kata2%'`, kode status resmi) lengkap dengan preview hasil yang sudah disanitasi.
+4. **Widget Customizer (`widget_config`)**
+   - Atur tampilan floating widget per project **tanpa mengubah kode website klien**: judul asisten, subjudul, tema warna (`primary_color`, `accent_color`), posisi kanan/kiri, pesan sambutan (*welcome message*), dan daftar tombol **Quick Prompts** yang bisa digeser.
+5. **Feedback & Review (`GET /admin/projects/{id}/feedback`, `POST .../resolve`)**
+   - Memantau masukan user dari widget (`POST /v1/feedback`) dan menandai laporan yang sudah ditindaklanjuti.
+6. **Monitoring Pemakaian (`GET /admin/usage`)**
+   - Laporan total request, prompt tokens, completion tokens, dan total tokens per project.
+
+### C. Floating Chat Widget (`GET /widget.js`)
+Widget chat ringan (1 file JS mandiri tanpa dependensi framework) yang langsung membaca konfigurasi dari `GET /v1/widget/config`:
+- **Live SSE Streaming**: menampilkan status progres bertahap (*"Mencari referensi dokumen..."* / *"Memeriksa skema & data database..."*), diikuti indikator live **"Menyusun jawaban..."** (`.myai-streaming-bar`) selama teks masih mengalir hingga selesai.
+- **Tampilan Anti-Tabel Sempit**: prompt melarang tabel Markdown; jika ada tabel `| ... |` atau daftar perbandingan berbagian (`### Judul`, `**Judul:**`, `- **Judul:**`), widget otomatis merendernya menjadi **Data/Comparison Card** yang lega dengan pill label bertumpuk (`myai-data-kv-stack`) untuk deskripsi panjang.
+- **Status Badge Berwarna & Daftar Modern**: status teks (`Approved`, `Process`, `New`, `Closed`, `Canceled`, `Menipis`, dll.) tampil sebagai pill badge berwarna; daftar bullet & langkah bernomor memakai desain modern.
+- **Riwayat Chat & Quick Prompts**: menyimpan riwayat percakapan di browser dan menampilkan tombol pertanyaan cepat di atas kolom chat.
+
+### D. Keamanan SQL Agent (Read-Only Guard)
+- Hanya mengizinkan query `SELECT` / `WITH` (`validate_readonly_sql`); memblokir keras `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, dan multi-statement `;`.
+- Koneksi database klien wajib memakai role read-only (`ai_readonly`) dengan batas baris (`LIMIT`) dan `connect_timeout`.
+- Sanitasi otomatis menyembunyikan kolom ID internal (`id`, `*_id`) serta menerjemahkan kode status angka ke teks status yang mudah dibaca.
+
+---
+
+## 5. Status Project Aktif di Windows Saat Ini
+
+| Project ID | Nama Project | Status | Knowledge Chunks | Learned Queries | Target Database (`db_dsn`) |
+|---|---|---|---|---|---|
+| `1` | Demo Project | Aktif | 0 | 0 | Tidak ada (chat umum/SOP) |
+| `2` | TPD Purchasing (Read-Only) — **Lokal** | Aktif | 67 | 95 | `127.0.0.1:5432/tpd_purchasing_live` (tunnel Docker Mac) |
+| `4` | TPD Staging (Read-Only) — **Staging** | Aktif | 67 | 104 | `127.0.0.1:5433/tpd_purchasing_pg_db` (tunnel `34.34.221.91:25401`) |
+
+*(Live Production TPD `https://purchasing.monstera.co` tidak terhubung ke My AI dan tetap dinonaktifkan via guard `$is_live_env`.)*
+
+---
+
+## 6. Panduan Integrasi ke Aplikasi Klien
+
+### Cara 1 — Embed Floating Widget Langsung (Paling Cepat)
+Tempelkan 1 baris tag `<script>` sebelum tag penutup `</body>` di halaman aplikasi klien (setelah user login):
+
+```html
+<script
+  src="http://103.152.141.126:8080/widget.js"
+  data-api-key="API_KEY_PROJECT_KLIEN">
+</script>
+```
+
+### Cara 2 — Mode Proxy Backend (Jika API Key Ingin Disembunyikan di Server Klien)
+Tambahkan atribut `data-chat-url` menuju endpoint proxy internal aplikasi klien:
+
+```html
+<script
+  src="http://103.152.141.126:8080/widget.js"
+  data-api-key="API_KEY_PROJECT_KLIEN"
+  data-chat-url="/api/ai-proxy/chat">
+</script>
+```
+
+### Cara 3 — Integrasi Langsung via REST API
+Semua endpoint API klien menggunakan header `X-API-Key: <API_KEY_PROJECT_KLIEN>` dan `Content-Type: application/json`:
+
+1. **Chat Non-Stream (`POST /v1/chat`)**
+   ```bash
+   curl -X POST http://103.152.141.126:8080/v1/chat \
+     -H "Content-Type: application/json" \
+     -H "X-API-Key: API_KEY_PROJECT_KLIEN" \
+     -d '{"messages":[{"role":"user","content":"Tampilkan 3 PO terbaru"}]}'
+   ```
+2. **Chat Streaming SSE (`POST /v1/chat/stream`)**
+   Mengembalikan stream `text/event-stream` dengan event `status`, `delta`, dan `done`.
+3. **Endpoint Kompatibel Gemini (`POST /v1beta/models/{model}:generateContent`)**
+   Mendukung aplikasi lama yang sudah memakai format request/response Gemini API (cukup ganti base URL endpoint menjadi `http://103.152.141.126:8080/v1beta/models/` dan kirim API key project).
+
+### Contoh Integrasi yang Sudah Berjalan di TPD Purchasing
+- **Konfigurasi Staging** (`src/application/config/ai.php`):
+  - `use_myai_widget = true`
+  - `myai_widget_url = 'http://103.152.141.126:8080/widget.js'`
+  - `myai_api_key = '<API_KEY_STAGING>'`
+  - Guard `$is_live_env` otomatis mematikan modul AI pada domain produksi (`purchasing.monstera.co`, `tpd-live`, `34.101.163.167`).
+- **Konfigurasi Lokal** (`src/application/config/ai_local.php`, tidak di-commit): meng-override `myai_api_key` ke key lokal (`tpd-readonly-key`).
+
+---
+
+## 7. Operasional & Catatan Sebelum Naik ke Produksi (Live)
+
+### Perintah Operasional Harian di Windows (`administrator@100.72.146.3`)
+- **Cek kesehatan gateway**: `curl http://103.152.141.126:8080/health` (harus `200 OK`).
+- **Restart gateway**:
+  ```cmd
+  schtasks /End /TN MyAIGateway
+  schtasks /Run /TN MyAIGateway
+  ```
+- **Lihat log gateway**: `C:\MyAI\app\gateway.log`.
+- **Lokasi kode & sinkronisasi**: `C:\MyAI\app\` (sinkron dengan branch `staging` repo GitHub `My-Local-Ai`).
+
+### Checklist Wajib Sebelum Dipakai di Website HTTPS / Produksi (Live)
+1. **Pasang HTTPS (SSL)** (mis. domain `https://ai.monstera.co` via Nginx/Caddy/Cloudflare Tunnel) — wajib agar tidak terkena blokir *Mixed Content* di website klien yang sudah HTTPS.
+2. **Tunnel / Akses DB Mandiri**: pindahkan tunnel PostgreSQL agar berjalan langsung dari server AI ke server DB (tidak bergantung pada MacBook developer).
+3. **Keamanan Admin & CORS**: ganti `ADMIN_KEY` default, tambahkan *domain whitelist* per project, dan jadwalkan backup harian database MariaDB `my_ai`.
