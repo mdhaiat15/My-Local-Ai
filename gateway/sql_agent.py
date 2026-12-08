@@ -705,8 +705,10 @@ async def generate_verified_sql(
         "ATURAN WAJIB:\n"
         '1. Balas HANYA dengan JSON valid: {"sql": "SELECT ... LIMIT 5"}\n'
         "2. HANYA gunakan nama tabel dan kolom yang tertulis di daftar di atas.\n"
-        "3. Gunakan JOIN yang sesuai agar hasilnya informatif dan manusiawi.\n"
-        "4. Maksimal LIMIT 10."
+        "3. Gunakan JOIN yang sesuai agar hasilnya informatif dan manusiawi; bila menghitung jumlah dokumen saat JOIN detail, gunakan COUNT(DISTINCT ...).\n"
+        "4. Ikuti PERSIS kode status dan relasi tabel pada system prompt (jangan mengarang angka status).\n"
+        "5. Untuk pencarian nama barang/entitas multi-kata, gunakan wildcard antar kata (mis. ILIKE '%kertas%a4%').\n"
+        "6. Maksimal LIMIT 10."
     )
     endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {llm_api_key}"}
@@ -740,7 +742,7 @@ async def generate_verified_sql(
         try:
             clean_sql = validate_readonly_sql(raw_sql)
             rows = run_readonly_query(db_dsn, clean_sql)
-            return {"ok": True, "sql_query": clean_sql, "row_count": len(rows), "rows": rows[:5]}
+            return {"ok": True, "sql_query": clean_sql, "row_count": len(rows), "rows": _sanitize_rows_for_llm(rows[:5])}
         except Exception as exc:
             last_err = str(exc)
             if attempt == 0:
