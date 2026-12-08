@@ -751,6 +751,30 @@
     .myai-badge-ok { background: #dcfce7; color: #166534; }
     .myai-badge-warn { background: #fef3c7; color: #92400e; }
     .myai-badge-err { background: #fee2e2; color: #991b1b; }
+    .myai-streaming-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .myai-streaming-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+      animation: myai-pulse 1s infinite ease-in-out;
+    }
+    @keyframes myai-pulse {
+      0%, 100% { opacity: 0.35; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
 
     .myai-msg-meta {
       width: 100%;
@@ -1245,7 +1269,8 @@
                   meta = botRow.querySelector(".myai-msg-meta");
                 }
                 streamedText += payload.text;
-                bubble.innerHTML = formatReplyHtml(streamedText);
+                bubble.innerHTML = formatReplyHtml(streamedText) +
+                  '<div class="myai-streaming-bar"><span class="myai-streaming-dot"></span><span>Menyusun jawaban...</span></div>';
                 messagesEl.scrollTop = messagesEl.scrollHeight;
               } else if (currentEvent === "error") {
                 throw new Error(payload.detail || "Terjadi kesalahan streaming");

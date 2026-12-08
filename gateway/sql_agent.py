@@ -835,7 +835,11 @@ async def stream_sql_agent(
     db_conn=None,
     project_id: int = 0,
 ) -> AsyncIterator[tuple[str, Any]]:
-    yield ("status", "Memeriksa skema & data database...")
+    last_user_msg = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
+    is_sop_q = bool(_SOP_OR_GUIDE_RE.search(last_user_msg)) and not bool(
+        re.search(r"\b(tampilkan|cari|cek|berapa|jumlah|daftar|list|terbaru|pending)\b", last_user_msg, re.IGNORECASE)
+    )
+    yield ("status", "Mencari referensi & menyusun jawaban..." if is_sop_q else "Memeriksa skema & data database...")
     kind, data, pt, ct, candidate_sql = await _prepare_sql_or_direct(
         http_client, llm_base_url, llm_api_key, llm_model, system_prompt, messages, db_dsn, db_conn, project_id
     )
