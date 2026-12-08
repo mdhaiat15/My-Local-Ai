@@ -127,8 +127,9 @@
           for (let ci = 1; ci < cells.length; ci++) {
             const label = tableHeaders[ci] || `Kolom ${ci + 1}`;
             const val = cells[ci] || "-";
+            const isLong = val.length > 32;
             rowsHtml.push(
-              `<div class="myai-data-kv"><span class="myai-kv-k">${inlineFmt(label)}</span>` +
+              `<div class="${isLong ? "myai-data-kv-stack" : "myai-data-kv"}"><span class="myai-kv-k">${inlineFmt(label)}</span>` +
               `<span class="myai-kv-v">${formatBadgeValue(val)}</span></div>`
             );
           }
@@ -141,24 +142,38 @@
         closeTable();
       }
 
-      // Data Card: ### Title followed by bullet lines (- Key: Value)
-      const h3Match = trimmed.match(/^###\s+(.+)$/);
-      if (h3Match && i + 1 < lines.length && /^[-*]\s+/.test(lines[i + 1].trim())) {
+      const renderCardRow = (itemText) => {
+        const kvMatch = itemText.match(/^\*\*([^*:]+):?\*\*\s*:?\s+(.+)$/) || itemText.match(/^([^:]{2,36}):\s+(.+)$/);
+        if (kvMatch) {
+          const k = kvMatch[1].replace(/:$/, "").trim();
+          const v = kvMatch[2].trim();
+          const isLong = v.length > 32;
+          return `<div class="${isLong ? "myai-data-kv-stack" : "myai-data-kv"}"><span class="myai-kv-k">${inlineFmt(k)}</span>` +
+            `<span class="myai-kv-v">${formatBadgeValue(v)}</span></div>`;
+        }
+        return `<div class="myai-data-line">${inlineFmt(itemText)}</div>`;
+      };
+      const isBulletLine = (idx) => idx < lines.length && /^\s*[-*]\s+/.test(lines[idx]);
+      const getSectionTitle = (line) => {
+        const h3 = line.match(/^###\s+(.+)$/);
+        if (h3) return h3[1];
+        const bBullet = line.match(/^[-*]\s+\*\*([^*]+)\*\*\s*:?\s*$/);
+        if (bBullet) return bBullet[1].replace(/:$/, "").trim();
+        const bLine = line.match(/^\*\*([^*]+)\*\*\s*:?\s*$/);
+        if (bLine) return bLine[1].replace(/:$/, "").trim();
+        return null;
+      };
+
+      // Data / Comparison Card: ### Title, **Title:**, or - **Title:** followed by bullet lines
+      const cardTitle = getSectionTitle(trimmed);
+      if (cardTitle && isBulletLine(i + 1)) {
         closeLists();
-        const cardTitle = h3Match[1];
         const rowsHtml = [];
-        while (i + 1 < lines.length && /^[-*]\s+(.+)$/.test(lines[i + 1].trim())) {
+        while (isBulletLine(i + 1)) {
+          const nextTrimmed = lines[i + 1].trim();
+          if (getSectionTitle(nextTrimmed)) break;
           i++;
-          const itemText = lines[i].trim().replace(/^[-*]\s+/, "");
-          const kvMatch = itemText.match(/^\*\*([^*:]+)\*\*\s*:\s*(.+)$/) || itemText.match(/^([^:]{2,36}):\s*(.+)$/);
-          if (kvMatch) {
-            rowsHtml.push(
-              `<div class="myai-data-kv"><span class="myai-kv-k">${inlineFmt(kvMatch[1].trim())}</span>` +
-              `<span class="myai-kv-v">${formatBadgeValue(kvMatch[2].trim())}</span></div>`
-            );
-          } else {
-            rowsHtml.push(`<div class="myai-data-line">${inlineFmt(itemText)}</div>`);
-          }
+          rowsHtml.push(renderCardRow(nextTrimmed.replace(/^[-*]\s+/, "")));
         }
         out.push(
           `<div class="myai-data-card"><div class="myai-data-card-title">${inlineFmt(cardTitle)}</div>${rowsHtml.join("")}</div>`
@@ -175,14 +190,14 @@
       const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
       if (ulMatch) {
         if (inOl) { out.push("</ol>"); inOl = false; }
-        if (!inUl) { out.push('<ul class="myai-list">'); inUl = true; }
+        if (!inUl) { out.push('<ul class="myai-list myai-ul">'); inUl = true; }
         out.push(`<li>${inlineFmt(ulMatch[1])}</li>`);
         continue;
       }
       const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
       if (olMatch) {
         if (inUl) { out.push("</ul>"); inUl = false; }
-        if (!inOl) { out.push('<ol class="myai-list">'); inOl = true; }
+        if (!inOl) { out.push('<ol class="myai-list myai-ol">'); inOl = true; }
         out.push(`<li>${inlineFmt(olMatch[1])}</li>`);
         continue;
       }
@@ -576,9 +591,65 @@
     }
     .myai-msg-bubble p { margin: 0 0 8px 0; }
     .myai-msg-bubble p:last-child { margin-bottom: 0; }
-    .myai-msg-bubble ul, .myai-msg-bubble ol { margin: 6px 0 10px 0; padding-left: 20px; }
-    .myai-msg-bubble li { margin-bottom: 3px; }
-    .myai-h { font-weight: 700; font-size: 13.5px; color: #0f172a; margin: 8px 0 4px; }
+    .myai-msg-bubble ul.myai-ul {
+      list-style: none;
+      margin: 6px 0 10px 0;
+      padding-left: 0;
+    }
+    .myai-msg-bubble ul.myai-ul li {
+      position: relative;
+      padding-left: 16px;
+      margin-bottom: 6px;
+      line-height: 1.5;
+    }
+    .myai-msg-bubble ul.myai-ul li::before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 7px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--myai-accent);
+    }
+    .myai-msg-bubble ol.myai-ol {
+      list-style: none;
+      counter-reset: myai-step;
+      margin: 6px 0 10px 0;
+      padding-left: 0;
+    }
+    .myai-msg-bubble ol.myai-ol li {
+      counter-increment: myai-step;
+      position: relative;
+      padding-left: 26px;
+      margin-bottom: 8px;
+      line-height: 1.5;
+    }
+    .myai-msg-bubble ol.myai-ol li::before {
+      content: counter(myai-step);
+      position: absolute;
+      left: 0;
+      top: 1px;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      color: var(--myai-primary);
+      border: 1px solid #a7f3d0;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .myai-h {
+      font-weight: 700;
+      font-size: 13.5px;
+      color: #0f172a;
+      margin: 10px 0 6px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #e2e8f0;
+    }
     .myai-code {
       background: #f1f5f9; color: #0f172a; padding: 1px 5px; border-radius: 4px;
       font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
@@ -637,12 +708,38 @@
       align-items: center;
       gap: 10px;
       font-size: 11.8px;
-      padding: 3px 0;
+      padding: 4px 0;
       border-bottom: 1px dashed #e2e8f0;
     }
     .myai-data-kv:last-child { border-bottom: none; padding-bottom: 0; }
     .myai-kv-k { color: #64748b; flex-shrink: 0; }
     .myai-kv-v { color: #0f172a; font-weight: 600; text-align: right; }
+    .myai-data-kv-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 0;
+      border-bottom: 1px dashed #e2e8f0;
+    }
+    .myai-data-kv-stack:last-child { border-bottom: none; padding-bottom: 0; }
+    .myai-data-kv-stack .myai-kv-k {
+      display: inline-block;
+      align-self: flex-start;
+      background: #ecfdf5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+      border-radius: 6px;
+      padding: 1px 7px;
+      font-size: 10.8px;
+      font-weight: 700;
+    }
+    .myai-data-kv-stack .myai-kv-v {
+      color: #1e293b;
+      font-weight: 400;
+      font-size: 12.2px;
+      line-height: 1.5;
+      text-align: left;
+    }
     .myai-data-line { font-size: 12px; color: #334155; padding: 2px 0; }
     .myai-badge {
       display: inline-block;
