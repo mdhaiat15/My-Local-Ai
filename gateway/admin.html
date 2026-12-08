@@ -245,6 +245,7 @@
         <button class="nav-btn" data-view="projects">🏢 Projek &amp; Klien</button>
         <button class="nav-btn" data-view="widget">🎨 Kustomisasi Widget</button>
         <button class="nav-btn" data-view="memory">🧠 Memori &amp; Latihan AI</button>
+        <button class="nav-btn" data-view="feedback">💬 Feedback User</button>
         <button class="nav-btn" data-view="knowledge">📚 Knowledge Base</button>
         <button class="nav-btn" data-view="settings">⚙️ Integrasi &amp; API</button>
       </nav>
@@ -492,15 +493,33 @@
               </table>
             </div>
           </div>
+        </section>
 
+        <!-- View: Feedback User -->
+        <section id="view-feedback" class="view-section hidden" style="display:grid;gap:16px;">
           <div class="card">
-            <h2 style="margin:0 0 10px;font-size:15px;">Feedback Jawaban dari User Widget</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+              <div>
+                <h2 style="margin:0;font-size:15px;">Feedback Jawaban dari User Widget (<span id="fb-count">0</span>)</h2>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px;">Tinjau laporan 👍 / 👎 dari user widget, lalu latih SQL atau tandai selesai.</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select id="fb-project-select" style="width:auto;min-width:210px;"></select>
+                <select id="fb-filter-select" style="width:auto;min-width:150px;">
+                  <option value="all">Semua Feedback</option>
+                  <option value="open">Belum Selesai (Open)</option>
+                  <option value="down">👎 Perlu Perbaikan</option>
+                  <option value="up">👍 Positif</option>
+                </select>
+              </div>
+            </div>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Rating</th>
                     <th>Pertanyaan User</th>
+                    <th>Ringkasan Jawaban AI</th>
                     <th>Status</th>
                     <th style="text-align:right;">Aksi</th>
                   </tr>
@@ -718,6 +737,7 @@
         projects: "Projek & Klien",
         widget: "Kustomisasi Widget Fly",
         memory: "Memori & Latihan AI",
+        feedback: "Feedback User",
         knowledge: "Knowledge Base",
         settings: "Integrasi & API",
       };
@@ -983,26 +1003,41 @@
     const mProjectSelect = document.getElementById("m-project-select");
     let currentMemoryQueries = [];
 
+    const fbProjectSelect = document.getElementById("fb-project-select");
+    const fbFilterSelect = document.getElementById("fb-filter-select");
+    let currentFeedbackItems = [];
+
     function renderMemoryPageSelect() {
       const prev = mProjectSelect.value;
-      mProjectSelect.innerHTML = allProjects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+      const optsHtml = allProjects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+      mProjectSelect.innerHTML = optsHtml;
       if (prev && allProjects.some((p) => String(p.id) === prev)) {
         mProjectSelect.value = prev;
       } else if (allProjects.length) {
         const def = allProjects.find((p) => p.api_key === "tpd-readonly-key") || allProjects[0];
         mProjectSelect.value = String(def.id);
       }
+
+      const prevFb = fbProjectSelect.value;
+      fbProjectSelect.innerHTML = optsHtml;
+      if (prevFb && allProjects.some((p) => String(p.id) === prevFb)) {
+        fbProjectSelect.value = prevFb;
+      } else if (allProjects.length) {
+        const def = allProjects.find((p) => p.api_key === "tpd-readonly-key") || allProjects[0];
+        fbProjectSelect.value = String(def.id);
+      }
+
       if (mProjectSelect.value && !document.getElementById("view-memory").classList.contains("hidden")) {
         loadMemoryData(mProjectSelect.value);
+      }
+      if (fbProjectSelect.value && !document.getElementById("view-feedback").classList.contains("hidden")) {
+        loadFeedbackData(fbProjectSelect.value);
       }
     }
 
     async function loadMemoryData(pid) {
       if (!pid) return;
-      const [lqs, fbs] = await Promise.all([
-        api(`/admin/projects/${pid}/learned-queries`),
-        api(`/admin/projects/${pid}/feedback`),
-      ]);
+      const lqs = await api(`/admin/projects/${pid}/learned-queries`);
       currentMemoryQueries = lqs;
       document.getElementById("m-lq-count").textContent = lqs.length;
       document.getElementById("m-lq-tbody").innerHTML = lqs.length
@@ -1017,24 +1052,49 @@
               </td>
             </tr>`).join("")
         : '<tr><td colspan="4" style="color:var(--muted);">Belum ada memori SQL untuk projek ini.</td></tr>';
+    }
 
-      document.getElementById("m-fb-tbody").innerHTML = fbs.length
-        ? fbs.map((f) => `
+    function renderFeedbackTable() {
+      const mode = fbFilterSelect.value;
+      const filtered = currentFeedbackItems.filter((f) => {
+        if (mode === "open") return f.status !== "resolved";
+        if (mode === "down") return f.rating !== "up";
+        if (mode === "up") return f.rating === "up";
+        return true;
+      });
+      document.getElementById("fb-count").textContent = filtered.length;
+      document.getElementById("m-fb-tbody").innerHTML = filtered.length
+        ? filtered.map((f) => {
+            const snippet = (f.reply || "").replace(/\s+/g, " ").trim();
+            return `
             <tr>
               <td>${f.rating === "up" ? "👍" : "👎"}</td>
-              <td><strong>${esc(f.question)}</strong></td>
+              <td style="max-width:240px;"><strong>${esc(f.question)}</strong></td>
+              <td style="max-width:320px;font-size:12px;color:var(--muted);">${esc(snippet.slice(0, 130))}${snippet.length > 130 ? "..." : ""}</td>
               <td><span class="pill ${f.status === "resolved" ? "pill-on" : "pill-off"}">${esc(f.status)}</span></td>
               <td style="text-align:right;white-space:nowrap;">
                 <button class="btn btn-sm btn-ghost" data-fb-train="${esc(f.question)}">Latih SQL</button>
                 ${f.status !== "resolved" ? `<button class="btn btn-sm btn-ghost" data-fb-resolve="${f.id}">Selesai</button>` : ""}
               </td>
-            </tr>`).join("")
-        : '<tr><td colspan="4" style="color:var(--muted);">Belum ada feedback dari user widget.</td></tr>';
+            </tr>`;
+          }).join("")
+        : '<tr><td colspan="5" style="color:var(--muted);">Belum ada feedback yang sesuai filter.</td></tr>';
+    }
+
+    async function loadFeedbackData(pid) {
+      if (!pid) return;
+      currentFeedbackItems = await api(`/admin/projects/${pid}/feedback`);
+      renderFeedbackTable();
     }
 
     mProjectSelect.addEventListener("change", () => loadMemoryData(mProjectSelect.value));
+    fbProjectSelect.addEventListener("change", () => loadFeedbackData(fbProjectSelect.value));
+    fbFilterSelect.addEventListener("change", () => renderFeedbackTable());
     document.querySelector('[data-view="memory"]').addEventListener("click", () => {
       if (mProjectSelect.value) loadMemoryData(mProjectSelect.value);
+    });
+    document.querySelector('[data-view="feedback"]').addEventListener("click", () => {
+      if (fbProjectSelect.value) loadFeedbackData(fbProjectSelect.value);
     });
     document.getElementById("m-reset-btn").addEventListener("click", () => {
       document.getElementById("m-lq-id").value = "";
@@ -1134,18 +1194,25 @@
         loadMemoryData(pid);
         return;
       }
+    });
+    document.getElementById("view-feedback").addEventListener("click", async (e) => {
+      const pid = fbProjectSelect.value;
       const trainBtn = e.target.closest("[data-fb-train]");
       if (trainBtn) {
+        mProjectSelect.value = pid;
+        switchView("memory");
+        await loadMemoryData(pid);
         document.getElementById("m-lq-id").value = "";
         document.getElementById("m-question").value = trainBtn.getAttribute("data-fb-train");
-        document.getElementById("m-sql").focus();
+        document.getElementById("m-sql").value = "";
+        document.getElementById("m-question").focus();
         return;
       }
       const resBtn = e.target.closest("[data-fb-resolve]");
       if (resBtn) {
         await api(`/admin/projects/${pid}/feedback/${resBtn.getAttribute("data-fb-resolve")}/resolve`, { method: "POST" });
         showToast("Feedback ditandai selesai");
-        loadMemoryData(pid);
+        loadFeedbackData(pid);
       }
     });
     const W_PRESETS = {
@@ -1514,7 +1581,7 @@
     // Realtime auto-refresh tiap 5 detik (pause saat modal atau dropdown terbuka)
     setInterval(() => {
       if (!adminKey || document.hidden) return;
-      const modalOpen = !modal.classList.contains("hidden") || !kbModal.classList.contains("hidden") || !document.getElementById("view-widget").classList.contains("hidden") || !document.getElementById("view-memory").classList.contains("hidden");
+      const modalOpen = !modal.classList.contains("hidden") || !kbModal.classList.contains("hidden") || !document.getElementById("view-widget").classList.contains("hidden") || !document.getElementById("view-memory").classList.contains("hidden") || !document.getElementById("view-feedback").classList.contains("hidden");
       const anyDropdownOpen = Array.from(document.querySelectorAll(".dropdown")).some(
         (d) => !d.classList.contains("hidden")
       );
