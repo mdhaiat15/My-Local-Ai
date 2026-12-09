@@ -621,6 +621,37 @@
               Jika klien berlangganan fitur baca database live, minta klien membuat 1 user read-only <code>ai_readonly</code> (izin <code>SELECT</code> saja) pada database-nya (<strong>PostgreSQL</strong>, <strong>MySQL / MariaDB</strong>, atau <strong>SQL Server / MSSQL</strong>) dan masukkan DSN-nya di form Tambah/Edit Klien.
             </p>
           </div>
+          <div class="card">
+            <h2 style="margin:0 0 12px;font-size:15px;">Opsi Koneksi Data Live Klien</h2>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;">
+              <div style="border:1px solid var(--border);border-left:4px solid #10b981;border-radius:10px;padding:12px 14px;background:#f8fafc;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                  <strong style="font-size:13.5px;">1. Direct Read-Only Database</strong>
+                  <span class="pill pill-on">Aktif</span>
+                </div>
+                <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px;">
+                  AI terhubung langsung ke DB klien (<strong>PostgreSQL, MySQL, MariaDB, MSSQL</strong>) dengan akun <code>ai_readonly</code> via IP Whitelist khusus server AI atau VPN privat (Tailscale).
+                </p>
+                <div style="font-size:12px;line-height:1.55;">
+                  <div><strong>Kelebihan:</strong> 0 kode backend di sisi klien, fleksibel menjawab segala kombinasi pertanyaan data.</div>
+                  <div><strong>Catatan:</strong> Membutuhkan akses port DB yang dibatasi khusus IP server AI / VPN.</div>
+                </div>
+              </div>
+              <div style="border:1px solid var(--border);border-left:4px solid #6366f1;border-radius:10px;padding:12px 14px;background:#f8fafc;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                  <strong style="font-size:13.5px;">2. Via REST API Klien (Function / Tool Calling)</strong>
+                  <span class="pill pill-off">Opsi Enterprise</span>
+                </div>
+                <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px;">
+                  Klien menyediakan endpoint REST API bisnis (mis. <code>GET /api/po</code>, <code>GET /api/stok</code>), lalu AI memanggil API tersebut lewat HTTPS.
+                </p>
+                <div style="font-size:12px;line-height:1.55;">
+                  <div><strong>Kelebihan:</strong> Port DB tertutup 100%, aturan bisnis &amp; hak akses (RBAC) ikut backend klien.</div>
+                  <div><strong>Kelemahan:</strong> Klien perlu membuat/memelihara endpoint API untuk setiap jenis data; laporan baru yang belum ada API-nya belum bisa dijawab sebelum API-nya dibuat.</div>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
     </div>
