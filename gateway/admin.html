@@ -639,18 +639,75 @@
               </div>
               <div style="border:1px solid var(--border);border-left:4px solid #6366f1;border-radius:10px;padding:12px 14px;background:#f8fafc;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-                  <strong style="font-size:13.5px;">2. Via REST API Klien (Function / Tool Calling)</strong>
+                  <strong style="font-size:13.5px;">2. Via REST API Klien (Tanpa Buka Port DB)</strong>
                   <span class="pill pill-off">Opsi Enterprise</span>
                 </div>
                 <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px;">
-                  Klien menyediakan endpoint REST API bisnis (mis. <code>GET /api/po</code>, <code>GET /api/stok</code>), lalu AI memanggil API tersebut lewat HTTPS.
+                  Tersedia 2 pola: <strong>(2A) 2-Endpoint Read-Only Bridge</strong> (AI tetap bebas baca semua tabel yang diizinkan tanpa buka port DB) atau <strong>(2B) Business REST API</strong> per modul (mis. <code>GET /api/ai/po</code>, <code>GET /api/ai/stok</code>).
                 </p>
                 <div style="font-size:12px;line-height:1.55;">
-                  <div><strong>Kelebihan:</strong> Port DB tertutup 100%, aturan bisnis &amp; hak akses (RBAC) ikut backend klien.</div>
-                  <div><strong>Kelemahan:</strong> Klien perlu membuat/memelihara endpoint API untuk setiap jenis data; laporan baru yang belum ada API-nya belum bisa dijawab sebelum API-nya dibuat.</div>
+                  <div><strong>Kelebihan:</strong> Port DB tertutup 100%, keamanan &amp; RBAC ikut backend klien via HTTPS.</div>
+                  <div><strong>Kelemahan (Pola 2B):</strong> Klien perlu bikin endpoint baru setiap kali ada jenis laporan baru.</div>
                 </div>
               </div>
             </div>
+
+            <details style="margin-top:14px;border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:#ffffff;">
+              <summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--text);">📘 Spesifikasi Kontrak REST API Klien (Panduan Developer / ala Swagger)</summary>
+              <div style="margin-top:12px;display:grid;gap:14px;font-size:12.5px;">
+                <div>
+                  <div style="font-weight:700;color:#065f46;margin-bottom:6px;">Pola 2A — 2-Endpoint Read-Only Bridge (Paling Cepat: AI Bisa Baca Semua Tabel Tanpa Buka Port DB)</div>
+                  <p style="color:var(--muted);margin:0 0 8px;">Klien cukup membuat <strong>2 endpoint HTTPS</strong> di backend-nya menggunakan koneksi database <code>ai_readonly</code> (izin <code>SELECT</code> saja) dan header <code>X-Bridge-Token</code>:</p>
+                  <div style="display:grid;gap:8px;">
+                    <div style="border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#f8fafc;">
+                      <div><span class="pill pill-on" style="margin-right:6px;">GET</span> <code>/api/ai-bridge/schema</code></div>
+                      <div style="color:var(--muted);margin:4px 0;">Mengembalikan daftar tabel, kolom, dan relasi FK yang boleh dibaca AI.</div>
+                      <pre style="margin:6px 0 0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:6px;font-size:11px;overflow:auto;">// Header: X-Bridge-Token: &lt;SECRET_TOKEN&gt;
+// Response 200 OK:
+{
+  "dialect": "postgresql",
+  "tables": {
+    "orders": ["order_code", "order_date", "total_amount", "status"],
+    "items": ["item_code", "item_name", "stock_qty", "unit_price"]
+  },
+  "foreign_keys": ["orders.item_id -&gt; items.id"]
+}</pre>
+                    </div>
+                    <div style="border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#f8fafc;">
+                      <div><span class="pill" style="background:#dbeafe;color:#1e40af;margin-right:6px;">POST</span> <code>/api/ai-bridge/query</code></div>
+                      <div style="color:var(--muted);margin:4px 0;">Menerima query <code>SELECT</code> read-only dari My AI, validasi wajib <code>SELECT</code> saja, jalankan via <code>ai_readonly</code> (maks 10 baris).</div>
+                      <pre style="margin:6px 0 0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:6px;font-size:11px;overflow:auto;">// Header: X-Bridge-Token: &lt;SECRET_TOKEN&gt;
+// Request Body:
+{ "sql": "SELECT order_code, order_date, total_amount, status FROM orders ORDER BY order_date DESC LIMIT 3" }
+
+// Response 200 OK:
+{
+  "ok": true,
+  "rows": [
+    { "order_code": "ORD-001", "order_date": "2026-12-08", "total_amount": 250000, "status": "Approved" }
+  ]
+}</pre>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="border-top:1px dashed var(--border);padding-top:12px;">
+                  <div style="font-weight:700;color:#312e81;margin-bottom:6px;">Pola 2B — Business REST API / Function Calling (Tanpa SQL Sama Sekali)</div>
+                  <p style="color:var(--muted);margin:0 0 8px;">Jika kebijakan klien melarang keras SQL dari luar, klien menyediakan endpoint khusus per modul (contoh):</p>
+                  <div style="border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#f8fafc;">
+                    <div><span class="pill pill-on" style="margin-right:6px;">GET</span> <code>/api/ai/po?status=approved&amp;limit=5</code> &nbsp;|&nbsp; <span class="pill pill-on" style="margin-right:6px;">GET</span> <code>/api/ai/stok?q=kertas+a4</code></div>
+                    <pre style="margin:6px 0 0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:6px;font-size:11px;overflow:auto;">// Header: Authorization: Bearer &lt;CLIENT_API_TOKEN&gt;
+// Response 200 OK (format seragam):
+{
+  "ok": true,
+  "data": [
+    { "po_code": "003/PO/CMI/XI/2026", "po_date": "2026-11-17", "total_harga": 270000, "status": "Approved" }
+  ]
+}</pre>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </section>
       </main>
