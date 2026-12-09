@@ -9,7 +9,8 @@ Dokumen ini berisi spesifikasi teknis, arsitektur layanan, daftar lengkap menu &
 | Layanan | URL Publik | Keterangan |
 |---|---|---|
 | **Chat Global (Umum)** | `http://103.152.141.126:8080/` | Portal chat AI bebas untuk diskusi umum (tanpa API key project) |
-| **Dashboard Admin** | `http://103.152.141.126:8080/admin` | Panel manajemen multi-project, Knowledge Base, Learned SQL, Widget, & Usage |
+| **Dashboard Admin** | `http://103.152.141.126:8080/admin` | Panel manajemen multi-project, Knowledge Base, Learned SQL, Feedback User, Widget, & Integrasi |
+| **Swagger API Docs** | `http://103.152.141.126:8080/docs` | Dokumentasi interaktif OpenAPI / Swagger resmi FastAPI |
 | **Halaman Demo Widget** | `http://103.152.141.126:8080/demo` | Halaman uji coba embed floating widget |
 | **Script Widget Klien** | `http://103.152.141.126:8080/widget.js` | File JavaScript embeddable untuk aplikasi web klien |
 | **Health Check** | `http://103.152.141.126:8080/health` | Endpoint pemantauan status gateway (`HTTP 200`) |
@@ -92,9 +93,11 @@ Panel kontrol terpusat berbasis web (dilindungi header `X-Admin-Key`) untuk meng
    - **`✨ Generate SQL dengan AI` (`POST .../learned-queries/generate`)**: cukup ketik pertanyaan bahasa Indonesia, AI otomatis membuat query PostgreSQL sesuai skema + `system_prompt` + aturan ketat (`COUNT(DISTINCT ...)`, wildcard multi-kata `ILIKE '%kata1%kata2%'`, kode status resmi) lengkap dengan preview hasil yang sudah disanitasi.
 4. **Widget Customizer (`widget_config`)**
    - Atur tampilan floating widget per project **tanpa mengubah kode website klien**: judul asisten, subjudul, tema warna (`primary_color`, `accent_color`), posisi kanan/kiri, pesan sambutan (*welcome message*), dan daftar tombol **Quick Prompts** yang bisa digeser.
-5. **Feedback & Review (`GET /admin/projects/{id}/feedback`, `POST .../resolve`)**
-   - Memantau masukan user dari widget (`POST /v1/feedback`) dan menandai laporan yang sudah ditindaklanjuti.
-6. **Monitoring Pemakaian (`GET /admin/usage`)**
+5. **Menu Terpisah `💬 Feedback User` (`GET /admin/projects/{id}/feedback`, `POST .../resolve`)**
+   - Menu sidebar tersendiri dengan pemilih project, filter (**Semua / Belum Selesai (Open) / 👎 Perlu Perbaikan / 👍 Positif**), ringkasan jawaban AI, dan tombol **`Latih SQL`** yang langsung berpindah ke *Memori & Latihan AI* dengan pertanyaan terisi otomatis.
+6. **Menu `⚙️ Integrasi & API` + Generator Kode Multi-Bahasa**
+   - Menampilkan perbandingan 2 opsi koneksi data live (**Direct Read-Only DB** vs **Via REST API Klien / 2-Endpoint Bridge & Function Calling**), spesifikasi kontrak API ala Swagger, dan **dropdown contoh kodingan siap salin** untuk **PHP Native, CodeIgniter 3, Laravel, Node.js, Golang, Python FastAPI, dan React/Next.js**.
+7. **Monitoring Pemakaian (`GET /admin/usage`)**
    - Laporan total request, prompt tokens, completion tokens, dan total tokens per project.
 
 ### C. Floating Chat Widget (`GET /widget.js`)
@@ -102,11 +105,12 @@ Widget chat ringan (1 file JS mandiri tanpa dependensi framework) yang langsung 
 - **Live SSE Streaming**: menampilkan status progres bertahap (*"Mencari referensi dokumen..."* / *"Memeriksa skema & data database..."*), diikuti indikator live **"Menyusun jawaban..."** (`.myai-streaming-bar`) selama teks masih mengalir hingga selesai.
 - **Tampilan Anti-Tabel Sempit**: prompt melarang tabel Markdown; jika ada tabel `| ... |` atau daftar perbandingan berbagian (`### Judul`, `**Judul:**`, `- **Judul:**`), widget otomatis merendernya menjadi **Data/Comparison Card** yang lega dengan pill label bertumpuk (`myai-data-kv-stack`) untuk deskripsi panjang.
 - **Status Badge Berwarna & Daftar Modern**: status teks (`Approved`, `Process`, `New`, `Closed`, `Canceled`, `Menipis`, dll.) tampil sebagai pill badge berwarna; daftar bullet & langkah bernomor memakai desain modern.
-- **Riwayat Chat & Quick Prompts**: menyimpan riwayat percakapan di browser dan menampilkan tombol pertanyaan cepat di atas kolom chat.
+- **Riwayat Chat Harian & Quick Prompts**: menyimpan riwayat percakapan di `localStorage` browser dengan **auto-reset harian otomatis** (saat ganti tanggal `YYYY-MM-DD`, riwayat kemarin dibersihkan tanpa membebani database server) serta tombol pertanyaan cepat di atas kolom chat.
 
-### D. Keamanan SQL Agent (Read-Only Guard)
-- Hanya mengizinkan query `SELECT` / `WITH` (`validate_readonly_sql`); memblokir keras `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, dan multi-statement `;`.
-- Koneksi database klien wajib memakai role read-only (`ai_readonly`) dengan batas baris (`LIMIT`) dan `connect_timeout`.
+### D. Keamanan SQL Agent & Dukungan Multi-Database (Read-Only Guard)
+- **Multi-DB Otomatis**: 1 kolom `Database DSN Read-Only` di `/admin` otomatis mendeteksi dan menyesuaikan dialek SQL untuk **PostgreSQL** (`postgresql://`), **MySQL** (`mysql://`), **MariaDB** (`mariadb://`), dan **SQL Server / MSSQL** (`mssql://`, driver `pymssql` sudah terpasang di Windows).
+- Hanya mengizinkan query `SELECT` / `WITH` (`validate_readonly_sql`); memblokir keras `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, `EXEC`, dan multi-statement `;`.
+- Koneksi database klien wajib memakai role read-only (`ai_readonly`) dengan batas baris (`LIMIT` / `TOP 10`) dan `connect_timeout`.
 - Sanitasi otomatis menyembunyikan kolom ID internal (`id`, `*_id`) serta menerjemahkan kode status angka ke teks status yang mudah dibaca.
 
 ---
@@ -117,7 +121,7 @@ Widget chat ringan (1 file JS mandiri tanpa dependensi framework) yang langsung 
 |---|---|---|---|---|---|
 | `1` | Demo Project | Aktif | 0 | 0 | Tidak ada (chat umum/SOP) |
 | `2` | TPD Purchasing (Read-Only) — **Lokal** | Aktif | 67 | 95 | `127.0.0.1:5432/tpd_purchasing_live` (tunnel Docker Mac) |
-| `4` | TPD Staging (Read-Only) — **Staging** | Aktif | 67 | 104 | `127.0.0.1:5433/tpd_purchasing_pg_db` (tunnel `34.34.221.91:25401`) |
+| `4` | TPD Staging (Read-Only) — **Staging** | Aktif | 67 | 104 | `34.34.221.91:25401/tpd_purchasing_pg_db` (**koneksi langsung 24 jam**, tanpa tunnel Mac) |
 
 *(Live Production TPD `https://purchasing.monstera.co` tidak terhubung ke My AI dan tetap dinonaktifkan via guard `$is_live_env`.)*
 
