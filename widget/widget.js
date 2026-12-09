@@ -1089,9 +1089,22 @@
     }
   });
 
+  function todayDateStr() {
+    const d = new Date();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `${d.getFullYear()}-${mm}-${dd}`;
+  }
+
   function loadHistory() {
     try {
       const raw = JSON.parse(localStorage.getItem(storageKey) || "null");
+      if (raw && raw.date && raw.date !== todayDateStr()) {
+        localStorage.removeItem(storageKey);
+        savedMessages = [];
+        history = [];
+        return;
+      }
       if (raw && Array.isArray(raw.saved)) {
         savedMessages = raw.saved;
         history = raw.history || [];
@@ -1101,6 +1114,7 @@
 
   function saveHistory() {
     localStorage.setItem(storageKey, JSON.stringify({
+      date: todayDateStr(),
       saved: savedMessages.slice(-40),
       history: history.slice(-20),
     }));
