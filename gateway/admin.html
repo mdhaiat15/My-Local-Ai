@@ -706,6 +706,24 @@
 }</pre>
                   </div>
                 </div>
+                <div style="border-top:1px dashed var(--border);padding-top:12px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                    <div style="font-weight:700;color:#0f172a;">💻 Contoh Kodingan Siap Pakai (Pilih Bahasa / Framework)</div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                      <select id="api-lang-select" style="width:auto;min-width:220px;">
+                        <option value="php_native">PHP Native (PHP 7.4 / 8.x — PDO)</option>
+                        <option value="ci3">CodeIgniter 3 (CI3 — PHP 7/8)</option>
+                        <option value="laravel">Laravel (10 / 11 / 12)</option>
+                        <option value="nodejs">Node.js (Express)</option>
+                        <option value="golang">Golang (net/http)</option>
+                        <option value="python">Python (FastAPI)</option>
+                        <option value="react">React / Next.js (Embed Widget)</option>
+                      </select>
+                      <button id="api-copy-code-btn" class="btn btn-sm btn-ghost" type="button">📋 Salin Kode</button>
+                    </div>
+                  </div>
+                  <pre id="api-lang-code" style="margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:8px;font-size:11.5px;line-height:1.5;overflow:auto;max-height:360px;"></pre>
+                </div>
               </div>
             </details>
           </div>
@@ -1665,6 +1683,241 @@
     });
 
     if (adminKey) loadAll();
+
+    // Multi-language API Bridge & Embed code examples
+    const API_CODE_SNIPPETS = {
+      php_native: `<?php
+// PHP Native (PHP 7.4 / 8.x) - 2-Endpoint Read-Only Bridge (PDO)
+header('Content-Type: application/json');
+$token = $_SERVER['HTTP_X_BRIDGE_TOKEN'] ?? '';
+if ($token !== getenv('AI_BRIDGE_TOKEN')) {
+    http_response_code(401);
+    echo json_encode(['error' => 'Unauthorized']);
+    exit;
+}
+
+// Gunakan akun DB READ-ONLY (ai_readonly)
+$pdo = new PDO('pgsql:host=127.0.0.1;port=5432;dbname=app_db', 'ai_readonly', 'PASSWORD', [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+]);
+
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && str_ends_with($path, '/schema')) {
+    $rows = $pdo->query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position")->fetchAll(PDO::FETCH_ASSOC);
+    $tables = [];
+    foreach ($rows as $r) $tables[$r['table_name']][] = $r['column_name'];
+    echo json_encode(['dialect' => 'postgresql', 'tables' => $tables, 'foreign_keys' => []]);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_ends_with($path, '/query')) {
+    $body = json_decode(file_get_contents('php://input'), true);
+    $sql = trim($body['sql'] ?? '');
+    if (!preg_match('/^(SELECT|WITH)\\b/i', $sql) || preg_match('/\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\\b/i', $sql) || strpos($sql, ';') !== false) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Only read-only SELECT allowed']);
+        exit;
+    }
+    $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+    echo json_encode(['ok' => true, 'rows' => array_slice($rows, 0, 10)]);
+}`,
+      ci3: `<?php if (!defined('BASEPATH')) exit('No direct script access allowed');
+// CodeIgniter 3 (PHP 7 / 8) - application/controllers/Ai_bridge.php
+class Ai_bridge extends CI_Controller {
+    private $ro_db;
+    public function __construct() {
+        parent::__construct();
+        header('Content-Type: application/json');
+        if ($this->input->get_request_header('X-Bridge-Token') !== getenv('AI_BRIDGE_TOKEN')) {
+            http_response_code(401);
+            echo json_encode(array('error' => 'Unauthorized'));
+            exit;
+        }
+        // Buat grup 'readonly' di application/config/database.php (user: ai_readonly)
+        $this->ro_db = $this->load->database('readonly', TRUE);
+    }
+
+    public function schema() {
+        $rows = $this->ro_db->query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position")->result_array();
+        $tables = array();
+        foreach ($rows as $r) { $tables[$r['table_name']][] = $r['column_name']; }
+        echo json_encode(array('dialect' => 'postgresql', 'tables' => $tables, 'foreign_keys' => array()));
+    }
+
+    public function query() {
+        $body = json_decode(file_get_contents('php://input'), TRUE);
+        $sql = isset($body['sql']) ? trim($body['sql']) : '';
+        if (!preg_match('/^(SELECT|WITH)\\b/i', $sql) || preg_match('/\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\\b/i', $sql) || strpos($sql, ';') !== false) {
+            http_response_code(400);
+            echo json_encode(array('ok' => false, 'error' => 'Only read-only SELECT allowed'));
+            return;
+        }
+        $rows = $this->ro_db->query($sql)->result_array();
+        echo json_encode(array('ok' => true, 'rows' => array_slice($rows, 0, 10)));
+    }
+}`,
+      laravel: `<?php
+// Laravel 10 / 11 / 12 - routes/api.php
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\DB;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::prefix('ai-bridge')->group(function () {
+    Route::get('/schema', function (Request $req) {
+        abort_unless($req->header('X-Bridge-Token') === env('AI_BRIDGE_TOKEN'), 401);
+        $rows = DB::connection('readonly')->select(
+            "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY table_name, ordinal_position"
+        );
+        $tables = [];
+        foreach ($rows as $r) $tables[$r->table_name][] = $r->column_name;
+        return response()->json(['dialect' => 'mysql', 'tables' => $tables, 'foreign_keys' => []]);
+    });
+
+    Route::post('/query', function (Request $req) {
+        abort_unless($req->header('X-Bridge-Token') === env('AI_BRIDGE_TOKEN'), 401);
+        $sql = trim((string) $req->input('sql', ''));
+        if (!preg_match('/^(SELECT|WITH)\\b/i', $sql) || preg_match('/\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\\b/i', $sql) || str_contains($sql, ';')) {
+            return response()->json(['ok' => false, 'error' => 'Only read-only SELECT allowed'], 400);
+        }
+        $rows = DB::connection('readonly')->select($sql);
+        return response()->json(['ok' => true, 'rows' => array_slice($rows, 0, 10)]);
+    });
+});`,
+      nodejs: `// Node.js (Express + pg / mysql2) - aiBridge.js
+import express from "express";
+import pg from "pg";
+
+const router = express.Router();
+const pool = new pg.Pool({ connectionString: process.env.READONLY_DB_URL });
+
+router.use((req, res, next) => {
+  if (req.headers["x-bridge-token"] !== process.env.AI_BRIDGE_TOKEN) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  next();
+});
+
+router.get("/schema", async (_req, res) => {
+  const { rows } = await pool.query(
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position"
+  );
+  const tables = {};
+  for (const r of rows) (tables[r.table_name] ||= []).push(r.column_name);
+  res.json({ dialect: "postgresql", tables, foreign_keys: [] });
+});
+
+router.post("/query", async (req, res) => {
+  const sql = String(req.body?.sql || "").trim();
+  if (!/^(SELECT|WITH)\\b/i.test(sql) || /\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\\b/i.test(sql) || sql.includes(";")) {
+    return res.status(400).json({ ok: false, error: "Only read-only SELECT allowed" });
+  }
+  const { rows } = await pool.query(sql);
+  res.json({ ok: true, rows: rows.slice(0, 10) });
+});
+
+export default router;`,
+      golang: `// Golang (net/http + database/sql) - ai_bridge.go
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+)
+
+var badSQL = regexp.MustCompile("(?i)\\\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\\\\b")
+
+func aiQueryHandler(roDB *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Bridge-Token") != os.Getenv("AI_BRIDGE_TOKEN") {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var body struct{ SQL string \`json:"sql"\` }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		q := strings.TrimSpace(body.SQL)
+		if (!strings.HasPrefix(strings.ToUpper(q), "SELECT") && !strings.HasPrefix(strings.ToUpper(q), "WITH")) || badSQL.MatchString(q) || strings.Contains(q, ";") {
+			http.Error(w, "Only read-only SELECT allowed", http.StatusBadRequest)
+			return
+		}
+		rows, err := roDB.Query(q)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		defer rows.Close()
+		cols, _ := rows.Columns()
+		out := []map[string]any{}
+		for rows.Next() && len(out) < 10 {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals { ptrs[i] = &vals[i] }
+			_ = rows.Scan(ptrs...)
+			row := map[string]any{}
+			for i, c := range cols { row[c] = vals[i] }
+			out = append(out, row)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "rows": out})
+	}
+}`,
+      python: `# Python (FastAPI + psycopg) - ai_bridge.py
+import os, re
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel
+import psycopg
+from psycopg.rows import dict_row
+
+router = APIRouter(prefix="/api/ai-bridge")
+BAD_RE = re.compile(r"\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE)\\b", re.I)
+
+class QueryReq(BaseModel):
+    sql: str
+
+@router.post("/query")
+def run_query(payload: QueryReq, x_bridge_token: str = Header(default="")):
+    if x_bridge_token != os.getenv("AI_BRIDGE_TOKEN", ""):
+        raise HTTPException(401, "Unauthorized")
+    sql = payload.sql.strip()
+    if not re.match(r"^(SELECT|WITH)\\b", sql, re.I) or BAD_RE.search(sql) or ";" in sql:
+        raise HTTPException(400, "Only read-only SELECT allowed")
+    with psycopg.connect(os.environ["READONLY_DB_URL"], row_factory=dict_row) as conn:
+        rows = conn.execute(sql).fetchmany(10)
+    return {"ok": True, "rows": [dict(r) for r in rows]}`,
+      react: `// React / Next.js (Client Component) - MyAiWidget.tsx
+"use client";
+import { useEffect } from "react";
+
+export default function MyAiWidget({ apiKey }: { apiKey: string }) {
+  useEffect(() => {
+    const s = document.createElement("script");
+    s.src = "http://103.152.141.126:8080/widget.js"; // ganti ke https://ai.domain.com jika sudah HTTPS
+    s.dataset.apiKey = apiKey;
+    s.async = true;
+    document.body.appendChild(s);
+    return () => { s.remove(); };
+  }, [apiKey]);
+  return null;
+}`
+    };
+
+    const apiLangSelect = document.getElementById("api-lang-select");
+    const apiLangCode = document.getElementById("api-lang-code");
+    const renderApiSnippet = () => {
+      if (apiLangSelect && apiLangCode) {
+        apiLangCode.textContent = API_CODE_SNIPPETS[apiLangSelect.value] || "";
+      }
+    };
+    apiLangSelect?.addEventListener("change", renderApiSnippet);
+    document.getElementById("api-copy-code-btn")?.addEventListener("click", async () => {
+      if (!apiLangCode) return;
+      await navigator.clipboard.writeText(apiLangCode.textContent || "");
+      showToast("Contoh kode disalin!");
+    });
+    renderApiSnippet();
 
     // Realtime auto-refresh tiap 5 detik (pause saat modal atau dropdown terbuka)
     setInterval(() => {
