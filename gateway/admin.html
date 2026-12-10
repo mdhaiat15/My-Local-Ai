@@ -879,6 +879,17 @@
           <label for="f-limit">Limit Token Bulanan</label>
           <input id="f-limit" type="number" value="500000" min="1000" required />
         </div>
+        <div id="f-secret-wrap" class="hidden">
+          <label for="f-secret">Signing Secret (HMAC-SHA256 untuk <code>data-user-token</code>)</label>
+          <div style="display:flex;gap:8px;">
+            <input id="f-secret" type="text" readonly style="font-family:monospace;font-size:12px;" />
+            <button id="f-secret-copy" class="btn btn-sm btn-ghost" type="button">Salin</button>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-weight:500;">
+            <input id="f-require-signed" type="checkbox" style="width:auto;" />
+            Wajib Signed User Token (tolak 401 jika tanpa token / dipalsukan di Inspect Element)
+          </label>
+        </div>
         <div>
           <label for="f-dsn">Database DSN Read-Only (Opsional — PostgreSQL / MySQL / MariaDB / MSSQL)</label>
           <input id="f-dsn" type="text" placeholder="postgresql://... | mysql://... | mariadb://... | mssql://..." />
@@ -1103,6 +1114,11 @@
       document.getElementById("f-dsn").value = "";
       document.getElementById("f-prompt").value = project ? (project.system_prompt || "") : "";
       document.getElementById("f-dsn-hint").classList.toggle("hidden", !project);
+      document.getElementById("f-secret-wrap").classList.toggle("hidden", !project);
+      if (project) {
+        document.getElementById("f-secret").value = project.signing_secret || "";
+        document.getElementById("f-require-signed").checked = Number(project.require_signed_user || 0) === 1;
+      }
       modal.classList.remove("hidden");
     }
 
@@ -1142,6 +1158,9 @@
         monthly_token_limit: Number(document.getElementById("f-limit").value),
         system_prompt: document.getElementById("f-prompt").value.trim(),
       };
+      if (id) {
+        body.require_signed_user = document.getElementById("f-require-signed").checked ? 1 : 0;
+      }
       const dsnVal = document.getElementById("f-dsn").value.trim();
       if (dsnVal || !id) body.db_dsn = dsnVal || null;
 
@@ -2084,6 +2103,13 @@ export default function MyAiWidget({ apiKey }: { apiKey: string }) {
       } finally {
         btn.disabled = false;
       }
+    });
+
+    document.getElementById("f-secret-copy")?.addEventListener("click", async () => {
+      const val = document.getElementById("f-secret").value;
+      if (!val) return;
+      await navigator.clipboard.writeText(val);
+      showToast("Signing Secret disalin!");
     });
 
     renderApiSnippet();

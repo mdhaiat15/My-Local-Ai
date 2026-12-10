@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -105,6 +108,15 @@ def init_db() -> None:
             cur.execute("SHOW COLUMNS FROM projects LIKE 'widget_config'")
             if not cur.fetchone():
                 cur.execute("ALTER TABLE projects ADD COLUMN widget_config LONGTEXT NULL AFTER db_dsn")
+            cur.execute("SHOW COLUMNS FROM projects LIKE 'signing_secret'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE projects ADD COLUMN signing_secret VARCHAR(128) NULL AFTER widget_config")
+            cur.execute("SHOW COLUMNS FROM projects LIKE 'require_signed_user'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE projects ADD COLUMN require_signed_user TINYINT(1) NOT NULL DEFAULT 0 AFTER signing_secret")
+            cur.execute("SELECT id FROM projects WHERE signing_secret IS NULL OR signing_secret = ''")
+            for row_s in cur.fetchall():
+                cur.execute("UPDATE projects SET signing_secret = %s WHERE id = %s", (f"sec_{secrets.token_hex(24)}", row_s["id"]))
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS usage_logs (
@@ -286,6 +298,44 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=30)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     user_context: dict | None = None
+    user_token: str | None = None
+
+
+def _verify_user_token(token: str, secret: str) -> dict:
+    if not secret:
+        raise HTTPException(status_code=500, detail="Project signing_secret is not configured")
+    parts = token.strip().split(".")
+    if len(parts) != 2:
+        raise HTTPException(status_code=401, detail="Invalid user token format")
+    payload_b64, sig_hex = parts
+    expected_sig = hmac.new(secret.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected_sig, sig_hex.lower()):
+        raise HTTPException(status_code=401, detail="Invalid user token signature")
+    try:
+        pad = "=" * (-len(payload_b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(payload_b64 + pad).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Payload must be JSON object")
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Corrupted user token payload") from exc
+    exp = data.get("exp")
+    if exp is not None:
+        try:
+            if float(exp) < time.time():
+                raise HTTPException(status_code=401, detail="User token expired")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Invalid exp in user token") from exc
+    return data
+
+
+def _resolve_user_context(project: dict, payload: ChatRequest) -> dict | None:
+    if payload.user_token:
+        return _verify_user_token(payload.user_token, project.get("signing_secret") or "")
+    if int(project.get("require_signed_user") or 0) == 1:
+        raise HTTPException(status_code=401, detail="Signed user token (data-user-token) is required")
+    return payload.user_context
 
 
 class SyncProjectRequest(BaseModel):
@@ -344,6 +394,7 @@ class UpdateProjectRequest(BaseModel):
     db_dsn: str | None = Field(default=None, max_length=512)
     monthly_token_limit: int | None = Field(default=None, ge=1000)
     is_active: int | None = Field(default=None, ge=0, le=1)
+    require_signed_user: int | None = Field(default=None, ge=0, le=1)
 
 
 class WidgetConfigRequest(BaseModel):
@@ -487,9 +538,10 @@ async def chat(
                 },
             }
 
+    resolved_user_ctx = _resolve_user_context(project, payload)
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
     last_user_msg = messages[-1]["content"] if messages else ""
-    is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)) or _has_restricted_permissions(payload.user_context)
+    is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(resolved_user_ctx)) or _has_restricted_permissions(resolved_user_ctx)
     cached_reply = None if is_personal else _get_cached_answer(project["id"], messages)
     if cached_reply is not None:
         return {
@@ -522,7 +574,7 @@ async def chat(
             )
 
     effective_prompt = (
-        f"{project['system_prompt']}{_format_user_context_prompt(payload.user_context)}\n\n"
+        f"{project['system_prompt']}{_format_user_context_prompt(resolved_user_ctx)}\n\n"
         "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
         "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
     )
@@ -622,6 +674,7 @@ async def chat_stream(
     payload: ChatRequest,
     project: dict = Depends(get_project_by_key),
 ) -> StreamingResponse:
+    resolved_user_ctx = _resolve_user_context(project, payload)
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
 
     async def event_gen():
@@ -634,7 +687,7 @@ async def chat_stream(
                 return
 
         last_user_msg = messages[-1]["content"] if messages else ""
-        is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)) or _has_restricted_permissions(payload.user_context)
+        is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(resolved_user_ctx)) or _has_restricted_permissions(resolved_user_ctx)
         cached_reply = None if is_personal else _get_cached_answer(project["id"], messages)
         if cached_reply is not None:
             yield _sse_event("delta", {"text": cached_reply})
@@ -657,7 +710,7 @@ async def chat_stream(
                 )
 
         effective_prompt = (
-            f"{project['system_prompt']}{_format_user_context_prompt(payload.user_context)}\n\n"
+            f"{project['system_prompt']}{_format_user_context_prompt(resolved_user_ctx)}\n\n"
             "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
             "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
         )
@@ -848,7 +901,7 @@ def list_projects() -> list[dict]:
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, monthly_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
+                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, signing_secret, require_signed_user, monthly_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
             )
             rows = cur.fetchall()
     result = []
@@ -1241,18 +1294,20 @@ def download_knowledge_template(fmt: str) -> Response:
 @app.post("/admin/projects", dependencies=[Depends(require_admin)])
 def create_project(payload: CreateProjectRequest) -> dict:
     api_key = f"proj_{secrets.token_urlsafe(24)}"
+    signing_secret = f"sec_{secrets.token_hex(24)}"
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO projects (name, api_key, system_prompt, db_dsn, monthly_token_limit)
-                VALUES (%s, %s, %s, %s, %s)
+                INSERT INTO projects (name, api_key, system_prompt, db_dsn, signing_secret, monthly_token_limit)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 """,
                 (
                     payload.name,
                     api_key,
                     payload.system_prompt,
                     payload.db_dsn,
+                    signing_secret,
                     payload.monthly_token_limit,
                 ),
             )
@@ -1262,6 +1317,7 @@ def create_project(payload: CreateProjectRequest) -> dict:
         "id": project_id,
         "name": payload.name,
         "api_key": api_key,
+        "signing_secret": signing_secret,
         "monthly_token_limit": payload.monthly_token_limit,
     }
 
