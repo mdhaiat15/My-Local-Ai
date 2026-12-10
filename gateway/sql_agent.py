@@ -724,7 +724,7 @@ async def _prepare_sql_or_direct(
         "ATURAN WAJIB:\n"
         "1. Jika pertanyaan butuh data database, balas HANYA dengan JSON: "
         f'{{"sql": "SELECT ... {limit_hint}"}}\n'
-        f"2. Jika user tidak menyebut jumlah angka tertentu, batasi 3 baris ({limit_hint}). Jika user menyebut angka, maksimal 10 baris.\n"
+        f"2. PENTING: Jika user bertanya 'berapa', 'berapa total', 'berapa banyak', atau 'ada berapa' (pertanyaan hitung), WAJIB gunakan SELECT COUNT(*) (atau SUM(...)) — DILARANG mengembalikan daftar baris {limit_hint}! Jika user meminta daftar ('tampilkan/lihat/daftar') tanpa angka, batasi 3 baris ({limit_hint}); jika menyebut angka, maksimal 10 baris.\n"
         "3. HANYA gunakan nama tabel dan kolom yang tertulis di daftar di atas. JANGAN menebak nama kolom.\n"
         "4. Gunakan JOIN sesuai Relasi JOIN agar hasil lengkap dan mudah dipahami manusia.\n"
         f"5. Jika user mencari nama barang/entitas multi-kata (misal 'kertas a4'), pecah kata kunci dengan AND (contoh: nama {like_op} '%kertas%' AND nama {like_op} '%a4%').\n"
@@ -896,7 +896,7 @@ async def generate_verified_sql(
         "3. Gunakan JOIN yang sesuai agar hasilnya informatif dan manusiawi; bila menghitung jumlah dokumen saat JOIN detail, gunakan COUNT(DISTINCT ...).\n"
         "4. Ikuti PERSIS kode status dan relasi tabel pada system prompt (jangan mengarang angka status).\n"
         f"5. Untuk pencarian nama barang/entitas multi-kata, gunakan wildcard antar kata (mis. {like_op} '%kertas%a4%').\n"
-        "6. Maksimal 10 baris."
+        "6. Jika pertanyaan mengandung 'berapa', 'berapa total', 'berapa banyak', atau 'ada berapa', WAJIB gunakan SELECT COUNT(*) atau SUM(...) (bukan daftar baris). Maksimal 10 baris."
     )
     endpoint = f"{llm_base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {llm_api_key}"}
