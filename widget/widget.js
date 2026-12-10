@@ -7,6 +7,13 @@
   const configUrl = (scriptEl && scriptEl.dataset.configUrl) || `${apiBase}/v1/widget/config`;
   const feedbackUrl = (scriptEl && scriptEl.dataset.feedbackUrl) || `${apiBase}/v1/feedback`;
   const apiKey = (scriptEl && scriptEl.dataset.apiKey) || (scriptEl && scriptEl.dataset.chatUrl ? "" : "demo-key-123");
+  const userContext = (scriptEl && (scriptEl.dataset.userId || scriptEl.dataset.userName || scriptEl.dataset.userRole))
+    ? {
+        user_id: scriptEl.dataset.userId || "",
+        user_name: scriptEl.dataset.userName || "",
+        user_role: scriptEl.dataset.userRole || "",
+      }
+    : null;
 
   const config = {
     title: (scriptEl && scriptEl.dataset.title) || "My AI Assistant",
@@ -1246,7 +1253,11 @@
       const res = await fetch(targetUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify({ messages: history.slice(-10) }),
+        body: JSON.stringify(
+          userContext
+            ? { messages: history.slice(-10), user_context: userContext }
+            : { messages: history.slice(-10) }
+        ),
       });
 
       if (!res.ok) {

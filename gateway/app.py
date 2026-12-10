@@ -285,6 +285,25 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=30)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    user_context: dict | None = None
+
+
+_PERSONAL_Q_RE = re.compile(r"\b(aku|saya|gue|gw|milikku|punyaku|my|me)\b", re.IGNORECASE)
+
+
+def _format_user_context_prompt(user_context: dict | None) -> str:
+    if not user_context or not isinstance(user_context, dict):
+        return ""
+    parts = []
+    if user_context.get("user_id"):
+        parts.append(f"user_id={user_context['user_id']}")
+    if user_context.get("user_name"):
+        parts.append(f"nama={user_context['user_name']}")
+    if user_context.get("user_role"):
+        parts.append(f"role={user_context['user_role']}")
+    if not parts:
+        return ""
+    return "\n\n[Konteks User Sedang Login: " + ", ".join(parts) + "]"
 
 
 class CreateProjectRequest(BaseModel):
@@ -444,7 +463,9 @@ async def chat(
             }
 
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
-    cached_reply = _get_cached_answer(project["id"], messages)
+    last_user_msg = messages[-1]["content"] if messages else ""
+    is_personal = bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)
+    cached_reply = None if is_personal else _get_cached_answer(project["id"], messages)
     if cached_reply is not None:
         return {
             "project": project["name"],
@@ -461,10 +482,9 @@ async def chat(
             },
         }
 
-    last_user_msg = messages[-1]["content"] if messages else ""
     rag_chunks: list[str] = []
     with get_db() as conn:
-        sql_cache_hit = bool(project.get("db_dsn") and _find_cached_sql(conn, project["id"], last_user_msg))
+        sql_cache_hit = bool(not is_personal and project.get("db_dsn") and _find_cached_sql(conn, project["id"], last_user_msg))
         if not sql_cache_hit:
             rag_chunks = await search_relevant_chunks(
                 app.state.http_client,
@@ -477,7 +497,7 @@ async def chat(
             )
 
     effective_prompt = (
-        f"{project['system_prompt']}\n\n"
+        f"{project['system_prompt']}{_format_user_context_prompt(payload.user_context)}\n\n"
         "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
         "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
     )
@@ -505,8 +525,8 @@ async def chat(
                     messages=messages,
                     db_dsn=project["db_dsn"],
                     temperature=payload.temperature,
-                    db_conn=lq_conn,
-                    project_id=project["id"],
+                    db_conn=None if is_personal else lq_conn,
+                    project_id=0 if is_personal else project["id"],
                 )
             total_tokens = prompt_tokens + completion_tokens
         except httpx.HTTPError as exc:
@@ -588,16 +608,17 @@ async def chat_stream(
                 yield _sse_event("done", {"reply": fast_reply, "latency_ms": 1, "cached": True})
                 return
 
-        cached_reply = _get_cached_answer(project["id"], messages)
+        last_user_msg = messages[-1]["content"] if messages else ""
+        is_personal = bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)
+        cached_reply = None if is_personal else _get_cached_answer(project["id"], messages)
         if cached_reply is not None:
             yield _sse_event("delta", {"text": cached_reply})
             yield _sse_event("done", {"reply": cached_reply, "latency_ms": 1, "cached": True})
             return
 
-        last_user_msg = messages[-1]["content"] if messages else ""
         rag_chunks: list[str] = []
         with get_db() as conn:
-            sql_cache_hit = bool(project.get("db_dsn") and _find_cached_sql(conn, project["id"], last_user_msg))
+            sql_cache_hit = bool(not is_personal and project.get("db_dsn") and _find_cached_sql(conn, project["id"], last_user_msg))
             if not sql_cache_hit:
                 yield _sse_event("status", {"text": "Mencari referensi dokumen..."})
                 rag_chunks = await search_relevant_chunks(
@@ -611,7 +632,7 @@ async def chat_stream(
                 )
 
         effective_prompt = (
-            f"{project['system_prompt']}\n\n"
+            f"{project['system_prompt']}{_format_user_context_prompt(payload.user_context)}\n\n"
             "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
             "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
         )
@@ -637,8 +658,8 @@ async def chat_stream(
                         system_prompt=effective_prompt,
                         messages=messages,
                         db_dsn=project["db_dsn"],
-                        db_conn=lq_conn,
-                        project_id=project["id"],
+                        db_conn=None if is_personal else lq_conn,
+                        project_id=0 if is_personal else project["id"],
                     ):
                         if ev_type == "status":
                             yield _sse_event("status", {"text": ev_val})
