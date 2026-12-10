@@ -93,3 +93,17 @@
 | **Multi-Tenant** | Arsitektur banyak klien dalam 1 server | Seperti **gedung apartemen**: 1 gedung (server My AI), banyak penghuni (klien), tapi kunci & isi kamar masing-masing terpisah 100%. |
 | **Human-in-the-Loop** | Verifikasi manusia sebelum masuk memori | Query SQL baru tidak langsung otomatis disimpan; **Admin tes & verifikasi dulu** agar kesalahan tidak pernah terkunci di memori AI. |
 
+---
+
+## 5. Alasan Pemilihan Tech Stack (Kalau Ditanya Direktur / IT)
+
+- **Kenapa Python?**  
+  Bahasa standar nomor 1 di dunia AI/ML — dukungan library untuk dokumen (`.pdf`, `.docx`), vektor/embedding RAG, dan driver multi-database (**PostgreSQL, MySQL, MariaDB, SQL Server/MSSQL**) paling lengkap dan stabil.
+- **Kenapa FastAPI + Uvicorn?**  
+  Framework backend Python yang **paling cepat & asynchronous** — sangat cocok untuk **SSE streaming** (efek mengetik real-time) tanpa memblokir user lain, sekaligus otomatis menyediakan dokumentasi API interaktif (**Swagger `/docs`**).
+- **Kenapa `llama.cpp` (bukan Ollama)?**  
+  Lebih ringan, hemat VRAM (pas di **GTX 1660 Ti 6 GB VRAM**), dan kontrol penuh atas model `Qwen3.5-4B-Q4_K_M.gguf` (termasuk context window `16.128` token dan multimodal).
+- **Kenapa MariaDB untuk database internal My AI?**  
+  Ringan, cepat, gratis (*open-source*), mudah dipasang & dibackup di Windows (`C:\MyAI\mariadb-data`), serta sangat stabil untuk menyimpan data operasional internal AI (daftar klien, kuota token, Memori SQL, Knowledge Base, dan Feedback User) — terpisah 100% dari database ERP klien.
+
+
