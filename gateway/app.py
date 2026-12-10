@@ -114,6 +114,9 @@ def init_db() -> None:
             cur.execute("SHOW COLUMNS FROM projects LIKE 'require_signed_user'")
             if not cur.fetchone():
                 cur.execute("ALTER TABLE projects ADD COLUMN require_signed_user TINYINT(1) NOT NULL DEFAULT 0 AFTER signing_secret")
+            cur.execute("SHOW COLUMNS FROM projects LIKE 'enforce_token_limit'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE projects ADD COLUMN enforce_token_limit TINYINT(1) NOT NULL DEFAULT 0 AFTER monthly_token_limit")
             cur.execute("SELECT id FROM projects WHERE signing_secret IS NULL OR signing_secret = ''")
             for row_s in cur.fetchall():
                 cur.execute("UPDATE projects SET signing_secret = %s WHERE id = %s", (f"sec_{secrets.token_hex(24)}", row_s["id"]))
@@ -395,6 +398,7 @@ class UpdateProjectRequest(BaseModel):
     monthly_token_limit: int | None = Field(default=None, ge=1000)
     is_active: int | None = Field(default=None, ge=0, le=1)
     require_signed_user: int | None = Field(default=None, ge=0, le=1)
+    enforce_token_limit: int | None = Field(default=None, ge=0, le=1)
 
 
 class WidgetConfigRequest(BaseModel):
@@ -519,7 +523,7 @@ async def chat(
             )
             row = cur.fetchone()
     used_tokens = int(row["used"]) if row else 0
-    if settings.enforce_token_limit and used_tokens >= project["monthly_token_limit"]:
+    if (settings.enforce_token_limit or int(project.get("enforce_token_limit") or 0) == 1) and used_tokens >= project["monthly_token_limit"]:
         raise HTTPException(status_code=429, detail="Monthly token quota exceeded")
 
     if len(payload.messages) == 1 and payload.messages[0].role == "user":
@@ -675,6 +679,22 @@ async def chat_stream(
     project: dict = Depends(get_project_by_key),
 ) -> StreamingResponse:
     resolved_user_ctx = _resolve_user_context(project, payload)
+    if settings.enforce_token_limit or int(project.get("enforce_token_limit") or 0) == 1:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(total_tokens), 0) AS used
+                    FROM usage_logs
+                    WHERE project_id = %s
+                      AND created_at >= DATE_FORMAT(NOW(), '%%Y-%%m-01')
+                      AND created_at < DATE_FORMAT(NOW() + INTERVAL 1 MONTH, '%%Y-%%m-01')
+                    """,
+                    (project["id"],),
+                )
+                qrow = cur.fetchone()
+        if (int(qrow["used"]) if qrow else 0) >= project["monthly_token_limit"]:
+            raise HTTPException(status_code=429, detail="Monthly token quota exceeded")
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
 
     async def event_gen():
@@ -901,7 +921,7 @@ def list_projects() -> list[dict]:
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, signing_secret, require_signed_user, monthly_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
+                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, signing_secret, require_signed_user, monthly_token_limit, enforce_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
             )
             rows = cur.fetchall()
     result = []

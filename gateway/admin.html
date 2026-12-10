@@ -863,6 +863,10 @@
         <div>
           <label for="f-limit">Limit Token Bulanan</label>
           <input id="f-limit" type="number" value="500000" min="1000" required />
+          <label style="display:flex;align-items:center;gap:6px;margin-top:7px;font-weight:500;">
+            <input id="f-enforce-limit" type="checkbox" style="width:auto;" />
+            Blokir otomatis jika kuota bulanan habis (tolak HTTP 429 sampai reset tanggal 1)
+          </label>
         </div>
         <div id="f-secret-wrap" class="hidden">
           <label for="f-secret">Signing Secret (HMAC-SHA256 untuk <code>data-user-token</code>)</label>
@@ -1108,6 +1112,7 @@
       document.getElementById("f-id").value = project ? project.id : "";
       document.getElementById("f-name").value = project ? project.name : "";
       document.getElementById("f-limit").value = project ? project.monthly_token_limit : 500000;
+      document.getElementById("f-enforce-limit").checked = project ? Number(project.enforce_token_limit) === 1 : false;
       document.getElementById("f-dsn").value = "";
       document.getElementById("f-prompt").value = project ? (project.system_prompt || "") : "";
       document.getElementById("f-dsn-hint").classList.toggle("hidden", !project);
@@ -1153,6 +1158,7 @@
       const body = {
         name: document.getElementById("f-name").value.trim(),
         monthly_token_limit: Number(document.getElementById("f-limit").value),
+        enforce_token_limit: document.getElementById("f-enforce-limit").checked ? 1 : 0,
         system_prompt: document.getElementById("f-prompt").value.trim(),
       };
       if (id) {

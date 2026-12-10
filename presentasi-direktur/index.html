@@ -1,0 +1,753 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>My AI — Presentasi Eksekutif</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #4f46e5;
+      --accent-soft: #eef2ff;
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --rose: #e11d48;
+      --rose-soft: #fff1f2;
+      --shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Progress bar */
+    .progress-track {
+      position: fixed; top: 0; left: 0; right: 0; height: 3px; background: #e2e8f0; z-index: 50;
+    }
+    .progress-bar {
+      height: 100%; background: linear-gradient(90deg, var(--accent), #10b981);
+      width: 0%; transition: width 0.45s cubic-bezier(.22,1,.36,1);
+    }
+
+    /* Top chrome */
+    .deck-header {
+      position: fixed; top: 14px; left: 28px; right: 28px; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between;
+      pointer-events: none;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px; pointer-events: auto;
+      font-weight: 700; font-size: 13px; color: var(--text); letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 26px; height: 26px; border-radius: 8px; background: var(--accent); color: #fff;
+      display: grid; place-items: center; font-size: 11px; font-weight: 800;
+    }
+    .header-meta {
+      display: flex; align-items: center; gap: 8px; pointer-events: auto;
+    }
+    .chip-btn {
+      border: 1px solid var(--border); background: rgba(255,255,255,.88); backdrop-filter: blur(8px);
+      color: var(--muted); font-size: 12px; font-weight: 600; padding: 6px 11px;
+      border-radius: 999px; cursor: pointer; transition: all .18s ease;
+    }
+    .chip-btn:hover { color: var(--text); border-color: #cbd5e1; background: #fff; }
+
+    /* Slides viewport */
+    .deck {
+      position: relative; width: 100vw; height: 100vh;
+    }
+    .slide {
+      position: absolute; inset: 0; padding: 64px 56px 76px;
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0; visibility: hidden; pointer-events: none;
+      transform: translateY(18px) scale(0.99);
+      transition: opacity 0.45s cubic-bezier(.22,1,.36,1), transform 0.5s cubic-bezier(.22,1,.36,1), visibility 0.45s;
+    }
+    .slide.active {
+      opacity: 1; visibility: visible; pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+    .slide-inner {
+      width: 100%; max-width: 1220px; margin: 0 auto;
+    }
+
+    /* Staggered reveal inside active slide */
+    .slide [data-anim] {
+      opacity: 0; transform: translateY(18px);
+      transition: opacity 0.55s cubic-bezier(.22,1,.36,1), transform 0.55s cubic-bezier(.22,1,.36,1);
+    }
+    .slide.active [data-anim] { opacity: 1; transform: translateY(0); }
+    .slide.active [data-anim="1"] { transition-delay: 0.05s; }
+    .slide.active [data-anim="2"] { transition-delay: 0.14s; }
+    .slide.active [data-anim="3"] { transition-delay: 0.23s; }
+    .slide.active [data-anim="4"] { transition-delay: 0.32s; }
+    .slide.active [data-anim="5"] { transition-delay: 0.41s; }
+
+    /* Typography */
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--accent); background: var(--accent-soft); padding: 5px 12px; border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    .eyebrow.emerald { color: var(--emerald); background: var(--emerald-soft); }
+    .eyebrow.amber { color: var(--amber); background: var(--amber-soft); }
+    h1 {
+      margin: 0 0 16px; font-size: clamp(34px, 4.5vw, 56px); font-weight: 800;
+      letter-spacing: -0.03em; line-height: 1.08; color: var(--text);
+    }
+    h2 {
+      margin: 0 0 12px; font-size: clamp(24px, 3vw, 36px); font-weight: 800;
+      letter-spacing: -0.025em; line-height: 1.15; color: var(--text);
+    }
+    .lead {
+      font-size: clamp(15px, 1.5vw, 18px); color: var(--muted); line-height: 1.6;
+      max-width: 720px; margin: 0 0 26px;
+    }
+
+    /* Layouts */
+    .split {
+      display: grid; grid-template-columns: 1fr 1.25fr; gap: 36px; align-items: center;
+    }
+    .split.reverse { grid-template-columns: 1.25fr 1fr; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+
+    /* Cards */
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 20px 22px; box-shadow: 0 4px 16px rgba(15,23,42,.03);
+    }
+    .card-title { font-size: 15px; font-weight: 700; margin: 0 0 6px; color: var(--text); }
+    .card-desc { font-size: 13.5px; color: var(--muted); line-height: 1.55; margin: 0; }
+    .kpi-num { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; color: var(--accent); margin-bottom: 4px; }
+
+    /* Browser frame for real screenshots */
+    .shot-frame {
+      background: #fff; border: 1px solid var(--border); border-radius: 16px;
+      box-shadow: var(--shadow); overflow: hidden;
+    }
+    .shot-bar {
+      height: 30px; background: #f1f5f9; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 6px; padding: 0 12px;
+    }
+    .shot-dot { width: 9px; height: 9px; border-radius: 50%; background: #cbd5e1; }
+    .shot-dot.r { background: #fca5a5; }
+    .shot-dot.y { background: #fcd34d; }
+    .shot-dot.g { background: #86efac; }
+    .shot-url {
+      margin-left: 8px; font-size: 11px; color: var(--muted); font-family: ui-monospace, Menlo, monospace;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .shot-frame img {
+      display: block; width: 100%; height: auto; max-height: 58vh; object-fit: contain; background: #f8fafc;
+    }
+
+    /* Feature bullets */
+    .points { display: grid; gap: 12px; margin: 16px 0 0; padding: 0; list-style: none; }
+    .point {
+      display: flex; gap: 12px; align-items: flex-start;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .point-icon {
+      width: 30px; height: 30px; border-radius: 9px; background: var(--accent-soft); color: var(--accent);
+      display: grid; place-items: center; font-size: 14px; flex-shrink: 0; font-weight: 700;
+    }
+    .point-icon.emerald { background: var(--emerald-soft); color: var(--emerald); }
+    .point-icon.amber { background: var(--amber-soft); color: var(--amber); }
+    .point-icon.rose { background: var(--rose-soft); color: var(--rose); }
+    .point strong { display: block; font-size: 13.5px; margin-bottom: 2px; }
+    .point span { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+
+    /* Feedback loop flow */
+    .flow-row {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px;
+    }
+    .flow-step {
+      background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      position: relative;
+    }
+    .flow-num {
+      width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff;
+      font-size: 11.5px; font-weight: 800; display: grid; place-items: center; margin-bottom: 8px;
+    }
+
+    /* Inline term glossary strip per slide */
+    .term-bar {
+      margin-top: 14px; padding: 9px 14px; border-radius: 10px;
+      background: #f1f5f9; border: 1px solid var(--border);
+      font-size: 11.5px; color: var(--muted); line-height: 1.5;
+      display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
+    }
+    .term-bar strong { color: var(--text); font-weight: 700; }
+
+    /* Footer controls */
+    .deck-footer {
+      position: fixed; bottom: 18px; left: 28px; right: 28px; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .nav-controls { display: flex; align-items: center; gap: 8px; }
+    .nav-btn {
+      height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: #fff; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; transition: all .15s;
+    }
+    .nav-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .nav-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .slide-counter {
+      font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums;
+      padding: 0 8px;
+    }
+    .hint { font-size: 11.5px; color: var(--muted); }
+
+    /* Presenter notes drawer */
+    .notes-box {
+      position: fixed; left: 50%; bottom: 66px; transform: translateX(-50%);
+      width: min(760px, calc(100vw - 40px)); background: rgba(15, 23, 42, 0.94); color: #f8fafc;
+      padding: 14px 18px; border-radius: 14px; font-size: 13px; line-height: 1.55;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.35); z-index: 45; display: none;
+    }
+    .notes-box.open { display: block; }
+    .notes-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; margin-bottom: 4px; font-weight: 700; }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .slide { padding: 62px 20px 72px; overflow-y: auto; align-items: flex-start; }
+      .split, .split.reverse, .grid-3, .grid-4, .flow-row { grid-template-columns: 1fr; gap: 16px; }
+      .grid-2 { grid-template-columns: 1fr; }
+      .hint { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+
+  <header class="deck-header">
+    <div class="brand">
+      <div class="brand-dot">AI</div>
+      <span>My AI — Executive Deck</span>
+    </div>
+    <div class="header-meta">
+      <button id="notes-toggle" class="chip-btn" type="button">Catatan Presenter (N)</button>
+      <button id="fs-toggle" class="chip-btn" type="button">Fullscreen (F)</button>
+    </div>
+  </header>
+
+  <main class="deck" id="deck">
+    <!-- SLIDE 1: COVER -->
+    <section class="slide active" data-notes="Pembukaan singkat: tekankan bahwa My AI adalah aset AI internal yang berjalan 100% di server sendiri (tanpa biaya token cloud), aman untuk data ERP, dan siap dipakai oleh banyak aplikasi/klien.">
+      <div class="slide-inner" style="text-align:center;">
+        <div class="eyebrow" data-anim="1">Presentasi Eksekutif • 2026</div>
+        <h1 data-anim="2">My AI — Asisten AI Enterprise<br/>Mandiri, Aman &amp; Multi-Klien</h1>
+        <p class="lead" data-anim="3" style="margin:0 auto 32px;">
+          Platform chatbot AI lokal yang membaca <strong>dokumen SOP</strong> dan <strong>database live</strong> secara real-time, dengan kontrol hak akses per-user dan <strong>Rp 0 biaya token cloud</strong>.
+        </p>
+        <div class="grid-4" data-anim="4" style="max-width:920px;margin:0 auto;">
+          <div class="card">
+            <div class="kpi-num">100%</div>
+            <div class="card-title">Lokal &amp; Privat</div>
+            <p class="card-desc">Berjalan di GPU server sendiri, data tidak keluar ke pihak ketiga.</p>
+          </div>
+          <div class="card">
+            <div class="kpi-num">Rp 0</div>
+            <div class="card-title">Biaya Token API</div>
+            <p class="card-desc">Tanpa tagihan per-chat ke OpenAI / Gemini Cloud.</p>
+          </div>
+          <div class="card">
+            <div class="kpi-num">Multi</div>
+            <div class="card-title">Banyak Klien</div>
+            <p class="card-desc">1 server melayani banyak aplikasi dengan data terisolasi.</p>
+          </div>
+          <div class="card">
+            <div class="kpi-num">RBAC</div>
+            <div class="card-title">Aman Per-User</div>
+            <p class="card-desc">Signed Token HMAC-SHA256 &amp; akses DB 100% Read-Only.</p>
+          </div>
+        </div>
+        <div class="term-bar" data-anim="5" style="max-width:920px;margin:16px auto 0;justify-content:center;">
+          <span><strong>RBAC:</strong> Hak akses sesuai jabatan/menu user</span>
+          <span><strong>HMAC-SHA256:</strong> Stempel digital anti-pemalsuan</span>
+          <span><strong>Read-Only:</strong> Hanya baca (<code>SELECT</code>), anti ubah/hapus</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: ARSITEKTUR RINGKAS -->
+    <section class="slide" data-notes="Jelaskan alur kerja secara sederhana: user bertanya di aplikasi (seperti TPD), pertanyaan masuk ke My AI Gateway, lalu My AI mengecek hak akses, mencari dokumen SOP + data live secara read-only, dan menjawab dalam hitungan detik.">
+      <div class="slide-inner">
+        <div class="eyebrow emerald" data-anim="1">Cara Kerja Sistem</div>
+        <h2 data-anim="2">Satu Otak AI untuk SOP &amp; Data Operasional Live</h2>
+        <p class="lead" data-anim="3">My AI menggabungkan 3 sumber kecerdasan agar jawaban akurat, bukan mengarang.</p>
+        <div class="grid-3" data-anim="4">
+          <div class="card">
+            <div class="eyebrow" style="margin-bottom:10px;">1. System Prompt &amp; SOP</div>
+            <div class="card-title">Aturan Bisnis &amp; Dokumen</div>
+            <p class="card-desc">Membaca PDF, Word, dan panduan SOP perusahaan untuk menjawab pertanyaan prosedur, alur approval, dan kebijakan internal.</p>
+          </div>
+          <div class="card">
+            <div class="eyebrow emerald" style="margin-bottom:10px;">2. Database Read-Only</div>
+            <div class="card-title">Data Real-Time (PostgreSQL / MySQL / MSSQL)</div>
+            <p class="card-desc">Menjawab pertanyaan angka langsung dari database live (jumlah PO pending, stok menipis, status PR) dengan izin <code>SELECT</code> saja.</p>
+          </div>
+          <div class="card">
+            <div class="eyebrow amber" style="margin-bottom:10px;">3. Memori &amp; Feedback Loop</div>
+            <div class="card-title">Makin Lama Makin Pintar</div>
+            <p class="card-desc">Setiap laporan 👍 / 👎 dari user masuk ke Admin untuk dilatih ke Memori SQL, sehingga akurasi meningkat terus-menerus.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: ALUR KERJA END-TO-END (6 LANGKAH) -->
+    <section class="slide" data-notes="Slide khusus menjawab pertanyaan 'bagaimana cara kerjanya di balik layar': jelaskan runtut 6 langkah dari user mengetik pertanyaan, validasi HMAC, cek Memori/SOP, proses GPU lokal, eksekusi Read-Only DB, hingga streaming jawaban dan siklus feedback 👍/👎.">
+      <div class="slide-inner">
+        <div class="eyebrow" data-anim="1">Alur Kerja End-to-End</div>
+        <h2 data-anim="2">Cara Kerja My AI: Dari Pertanyaan Hingga Jawaban</h2>
+        <p class="lead" data-anim="3" style="margin-bottom:18px;">Setiap chat melewati 6 tahap terverifikasi secara real-time di server lokal kita sendiri.</p>
+        <div class="grid-3" data-anim="4" style="gap:14px;">
+          <div class="flow-step">
+            <div class="flow-num">1</div>
+            <strong>User Bertanya di Aplikasi</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Browser kirim <code>API Key</code>, <code>User Token</code> (stempel HMAC-SHA256 dari backend), &amp; pertanyaan.</div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num">2</div>
+            <strong>Gerbang Keamanan (Gateway)</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Verifikasi tanda tangan token (palsu/kosong = tolak <code>401</code>), cek kuota, &amp; baca hak akses (RBAC) user.</div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num">3</div>
+            <strong>Cek Memori SQL &amp; SOP</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Cek apakah sudah ada <em>Learned SQL</em> terverifikasi + ambil potongan dokumen SOP/PDF yang relevan (RAG).</div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num" style="background:var(--emerald);">4</div>
+            <strong>Proses LLM Lokal (GPU)</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Model <strong>Qwen 3.5</strong> lokal memproses aturan, hak akses, SOP &amp; skema tabel. Tolak jika user tak punya izin modul.</div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num" style="background:var(--emerald);">5</div>
+            <strong>Eksekusi DB Read-Only</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Gateway pastikan query 100% <code>SELECT</code> (blokir ubah/hapus), lalu ambil angka asli via akun <code>ai_readonly</code>.</div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num" style="background:var(--amber);">6</div>
+            <strong>Streaming &amp; Feedback Loop</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Jawaban tampil real-time ke user. Klik <strong>👎</strong> → masuk Admin → perbaiki ke <strong>Memori SQL</strong> (Step 3).</div>
+          </div>
+        </div>
+        <div class="term-bar" data-anim="5">
+          <span><strong>LLM:</strong> "Otak" AI lokal (Qwen 3.5) yang memahami bahasa manusia</span>
+          <span><strong>RAG:</strong> AI membuka buku SOP/PDF dulu sebelum menjawab</span>
+          <span><strong>HMAC-SHA256:</strong> Stempel rahasia verifikasi identitas user</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: MENU 1 - OVERVIEW -->
+    <section class="slide" data-notes="Menu Overview adalah kokpit utama untuk manajemen: memantau total klien aktif, jumlah pertanyaan harian, konsumsi token, dan kecepatan respon sistem secara live setiap 5 detik.">
+      <div class="slide-inner split">
+        <div>
+          <div class="eyebrow" data-anim="1">Menu Admin 1 / 7</div>
+          <h2 data-anim="2">📊 Overview — Pantauan Eksekutif Real-Time</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon">📈</div>
+              <div><strong>KPI Pemakaian Live (Auto-Refresh 5 Detik)</strong><span>Memantau total klien aktif, jumlah chat, total token terpakai, dan rata-rata kecepatan respon.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon emerald">🎯</div>
+              <div><strong>Kontrol Kuota Bulanan per Klien</strong><span>Melihat bar pemakaian kuota tiap aplikasi agar kapasitas server selalu terjaga.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">⚡</div>
+              <div><strong>Aksi Cepat</strong><span>Tambah klien baru langsung dari dashboard dalam 1 klik.</span></div>
+            </li>
+          </ul>
+        </div>
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Overview</span></div>
+          <img src="assets/01-overview.png" alt="Menu Overview My AI" />
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: MENU 2 - PROJEK & KLIEN -->
+    <section class="slide" data-notes="Menu Projek & Klien mengatur seluruh aplikasi yang terhubung. Soroti fitur Sinkronisasi Otak AI (Dev -> Staging -> Prod) dan badge keamanan Signed Token Wajib.">
+      <div class="slide-inner split reverse">
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Projek &amp; Klien</span></div>
+          <img src="assets/02-projects.png" alt="Menu Projek & Klien" />
+        </div>
+        <div>
+          <div class="eyebrow" data-anim="1">Menu Admin 2 / 7</div>
+          <h2 data-anim="2">🏢 Projek &amp; Klien — Manajemen Multi-Tenant</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon">🔒</div>
+              <div><strong>Isolasi Data &amp; Signed Token</strong><span>Setiap klien punya API Key, Signing Secret, dan koneksi DB terpisah. Status keamanan langsung terlihat di tabel.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon emerald">🔄</div>
+              <div><strong>Sinkronisasi Otak AI (Dev → Staging → Prod)</strong><span>Salin System Prompt, Widget, dan Memori SQL antar-environment dalam 1 klik tanpa menimpa API Key &amp; DB target.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">🔑</div>
+              <div><strong>Kontrol Kuota &amp; Akses Penuh</strong><span>Salin script embed, rotate API Key, atau aktifkan <strong>Blokir Otomatis (HTTP 429)</strong> jika kuota bulanan klien habis.</span></div>
+            </li>
+          </ul>
+          <div class="term-bar" data-anim="4">
+            <span><strong>Multi-Tenant:</strong> 1 server melayani banyak klien dengan data terpisah 100%</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: MENU 3 - KUSTOMISASI WIDGET -->
+    <section class="slide" data-notes="Klien tidak perlu repot ubah kode website untuk ganti warna atau pertanyaan cepat. Semua diatur terpusat di sini dan langsung berubah otomatis di layar user.">
+      <div class="slide-inner split">
+        <div>
+          <div class="eyebrow" data-anim="1">Menu Admin 3 / 7</div>
+          <h2 data-anim="2">🎨 Kustomisasi Widget — Branding Tanpa Coding</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon">🎨</div>
+              <div><strong>Sesuai Identitas Brand Klien</strong><span>Atur judul asisten, subjudul, warna primer/aksen, dan posisi tombol (kanan/kiri bawah) dengan live preview.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon emerald">⚡</div>
+              <div><strong>Quick Prompts (Pertanyaan Cepat)</strong><span>Sediakan tombol pertanyaan populer agar user baru langsung bisa memakai AI tanpa bingung mengetik.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">🚀</div>
+              <div><strong>Update Instan (0 Deploy di Klien)</strong><span>Begitu disimpan di Admin, tampilan widget di aplikasi klien langsung berubah otomatis.</span></div>
+            </li>
+          </ul>
+        </div>
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Kustomisasi Widget</span></div>
+          <img src="assets/03-widget.png" alt="Menu Kustomisasi Widget" />
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: MENU 4 - KNOWLEDGE BASE & SYSTEM PROMPT -->
+    <section class="slide" data-notes="Jelaskan perbedaan jelas antara System Prompt (aturan perilaku wajib yang dibaca di setiap chat) dan Knowledge Base (dokumen SOP/PDF/Word yang dicari AI hanya saat relevan).">
+      <div class="slide-inner split reverse">
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Knowledge Base &amp; System Prompt</span></div>
+          <img src="assets/06-knowledge.png" alt="Menu Knowledge Base" />
+        </div>
+        <div>
+          <div class="eyebrow emerald" data-anim="1">Menu Admin 4 / 7</div>
+          <h2 data-anim="2">📚 Knowledge Base &amp; System Prompt</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon">🧠</div>
+              <div><strong>System Prompt (Aturan Wajib Tiap Chat)</strong><span>Mengatur kepribadian AI, bahasa, batasan data sensitif, dan aturan bisnis inti perusahaan.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon emerald">📄</div>
+              <div><strong>Upload Dokumen SOP (.pdf, .docx, .md, .txt)</strong><span>Dokumen otomatis dipecah (chunking) dan diverifikasi AI agar siap menjawab pertanyaan prosedural.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">📥</div>
+              <div><strong>Template Standar Siap Pakai</strong><span>Tersedia contoh dokumen siap unduh (Word, PDF, Markdown) agar tim klien mudah menyusun SOP.</span></div>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: MENU 5 - MEMORI & LATIHAN AI -->
+    <section class="slide" data-notes="Ini kunci akurasi 100% untuk laporan angka/ERP. Pertanyaan penting yang sudah diverifikasi SQL-nya disimpan di Memori, sehingga jawaban berikutnya super cepat dan dijamin akurat.">
+      <div class="slide-inner split">
+        <div>
+          <div class="eyebrow" data-anim="1">Menu Admin 5 / 7</div>
+          <h2 data-anim="2">🧠 Memori &amp; Latihan AI (Golden Queries)</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon">✨</div>
+              <div><strong>Generate SQL Otomatis dengan AI</strong><span>Admin cukup ketik pertanyaan bahasa manusia, lalu AI membuatkan query <code>SELECT</code>-nya.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon emerald">▶</div>
+              <div><strong>Test Run Langsung ke Database</strong><span>Hasil query diuji dan diverifikasi angkanya sebelum disimpan ke memori AI.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">⚡</div>
+              <div><strong>Cepat &amp; Konsisten 100%</strong><span>Saat user menanyakan hal serupa, AI memakai query terverifikasi sehingga respon jauh lebih cepat dan bebas halusinasi.</span></div>
+            </li>
+          </ul>
+          <div class="term-bar" data-anim="4">
+            <span><strong>Human-in-the-Loop:</strong> Query SQL baru diverifikasi Admin dulu agar kesalahan tidak pernah terkunci di memori</span>
+          </div>
+        </div>
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Memori &amp; Latihan AI</span></div>
+          <img src="assets/04-memory.png" alt="Menu Memori & Latihan AI" />
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: MENU 6 - FEEDBACK USER (DEEP DIVE) -->
+    <section class="slide" data-notes="Highlight utama untuk Direktur: jelaskan kenapa tombol jempol ke atas (👍) dan ke bawah (👎) itu sangat berharga — ini adalah mekanisme quality control otomatis agar AI terus belajar dari kesalahan nyata di lapangan.">
+      <div class="slide-inner">
+        <div class="split reverse">
+          <div class="shot-frame" data-anim="4">
+            <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Feedback User</span></div>
+            <img src="assets/05-feedback.png" alt="Menu Feedback User" />
+          </div>
+          <div>
+            <div class="eyebrow amber" data-anim="1">Menu Admin 6 / 7 • Quality Control</div>
+            <h2 data-anim="2">💬 Feedback User (👍 / 👎) — Siklus Perbaikan AI</h2>
+            <p class="card-desc" data-anim="2" style="margin-bottom:10px;">
+              Setiap jawaban AI di widget dilengkapi tombol <strong>👍 (Akurat)</strong> dan <strong>👎 (Kurang Tepat)</strong> agar user ikut menjaga kualitas jawaban.
+            </p>
+            <ul class="points" data-anim="3">
+              <li class="point">
+                <div class="point-icon emerald">👍</div>
+                <div><strong>Jempol Ke Atas (Positif)</strong><span>Menandakan jawaban AI sudah tepat &amp; membantu — menjadi metrik kepuasan user untuk laporan manajemen.</span></div>
+              </li>
+              <li class="point">
+                <div class="point-icon rose">👎</div>
+                <div><strong>Jempol Ke Bawah (Perlu Perbaikan)</strong><span>Otomatis masuk antrean <em>Open</em> di Admin beserta pertanyaan &amp; jawaban AI yang keliru.</span></div>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="flow-row" data-anim="5">
+          <div class="flow-step"><div class="flow-num">1</div><strong>User Klik 👎</strong><div class="card-desc" style="font-size:12px;">Di widget chat saat jawaban terasa kurang tepat.</div></div>
+          <div class="flow-step"><div class="flow-num">2</div><strong>Masuk ke Admin</strong><div class="card-desc" style="font-size:12px;">Tercatat otomatis di menu Feedback User (status Open).</div></div>
+          <div class="flow-step"><div class="flow-num">3</div><strong>Admin Latih SQL</strong><div class="card-desc" style="font-size:12px;">Klik <em>Latih SQL</em> → perbaiki query → simpan ke Memori AI.</div></div>
+          <div class="flow-step"><div class="flow-num">4</div><strong>Tandai Selesai</strong><div class="card-desc" style="font-size:12px;">Pertanyaan berikutnya otomatis dijawab 100% akurat!</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: PENGALAMAN USER DI WIDGET CHAT -->
+    <section class="slide" data-notes="Tunjukkan tampilan nyata yang dilihat karyawan/user sehari-hari: ringan, muncul di pojok kanan bawah, ada quick prompts, jawaban mengalir real-time, dan ada tombol 👍/👎 di bawah jawaban.">
+      <div class="slide-inner split">
+        <div>
+          <div class="eyebrow emerald" data-anim="1">Tampilan Sisi User</div>
+          <h2 data-anim="2">Pengalaman Chat Ringan &amp; Instan di Aplikasi</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon">💬</div>
+              <div><strong>Terintegrasi Langsung di Aplikasi</strong><span>Muncul sebagai tombol mengambang di pojok layar tanpa mengganggu alur kerja ERP.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon emerald">⚡</div>
+              <div><strong>Respon Streaming Real-Time</strong><span>User melihat status pencarian dan jawaban yang muncul bertahap seperti mengetik.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">👍</div>
+              <div><strong>Tombol Feedback 👍 / 👎 Langsung</strong><span>User cukup 1 klik untuk menilai akurasi setiap jawaban AI.</span></div>
+            </li>
+          </ul>
+          <div class="term-bar" data-anim="4">
+            <span><strong>SSE (Streaming):</strong> Jawaban muncul bertahap kata demi kata seperti mengetik</span>
+          </div>
+        </div>
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">Demo Live Chat Widget — My AI</span></div>
+          <img src="assets/08-demo-chat.png" alt="Demo Chat Widget My AI" />
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 10: MENU 7 - INTEGRASI & API -->
+    <section class="slide" data-notes="Menu Integrasi & API menyediakan panduan siap salin untuk tim IT klien: baik untuk website publik (0 kode), aplikasi ERP login (Signed Token), maupun Custom UI / Mobile App via REST API.">
+      <div class="slide-inner split reverse">
+        <div class="shot-frame" data-anim="4">
+          <div class="shot-bar"><span class="shot-dot r"></span><span class="shot-dot y"></span><span class="shot-dot g"></span><span class="shot-url">My AI Admin — Integrasi &amp; API</span></div>
+          <img src="assets/07-settings.png" alt="Menu Integrasi & API" />
+        </div>
+        <div>
+          <div class="eyebrow" data-anim="1">Menu Admin 7 / 7</div>
+          <h2 data-anim="2">⚙️ Integrasi &amp; API — Fleksibel untuk Semua Klien</h2>
+          <ul class="points" data-anim="3">
+            <li class="point">
+              <div class="point-icon emerald">🌐</div>
+              <div><strong>Mode A: Website Publik (0 Kode Backend)</strong><span>Cukup tempel 1 baris <code>&lt;script&gt;</code>, langsung aktif.</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon">🔐</div>
+              <div><strong>Mode B: Aplikasi Login / ERP (Signed Token)</strong><span>Contoh kode 4 baris siap salin (PHP, CI3, Laravel, Node.js, Python).</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon amber">⚡</div>
+              <div><strong>Mode C: Custom UI / Headless API</strong><span>Endpoint <code>POST /v1/chat</code> &amp; <code>/v1/chat/stream</code> siap untuk Mobile App atau Bot WA.</span></div>
+            </li>
+          </ul>
+          <div class="term-bar" data-anim="4">
+            <span><strong>Headless API:</strong> Klien bikin tampilan chat sendiri, otak AI tetap dari server My AI</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 11: KEAMANAN ENTERPRISE -->
+    <section class="slide" data-notes="Direktur pasti menanyakan keamanan data. Tekankan 4 lapis perlindungan yang sudah aktif dan teruji: Read-Only DB, Isolasi Multi-Tenant, Signed Token anti-pemalsuan, dan RBAC per-user.">
+      <div class="slide-inner">
+        <div class="eyebrow emerald" data-anim="1">Keamanan &amp; Tata Kelola</div>
+        <h2 data-anim="2">4 Lapis Keamanan Data Enterprise</h2>
+        <p class="lead" data-anim="3">Dirancang agar aman dipakai di lingkungan ERP dan data bisnis sensitif.</p>
+        <div class="grid-2" data-anim="4">
+          <div class="card">
+            <div class="card-title">1. Database 100% Read-Only</div>
+            <p class="card-desc">AI hanya diizinkan menjalankan query <code>SELECT</code>. Perintah ubah/hapus data (<code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>) diblokir di gateway dan di level user database.</p>
+          </div>
+          <div class="card">
+            <div class="card-title">2. Signed User Token (HMAC-SHA256)</div>
+            <p class="card-desc">Identitas &amp; hak akses user ditandatangani di server klien. Jika user mencoba memalsukan role lewat Inspect Element, gateway otomatis menolak dengan <code>401 Unauthorized</code>.</p>
+          </div>
+          <div class="card">
+            <div class="card-title">3. Hak Akses Mengikuti User Login (RBAC)</div>
+            <p class="card-desc">User tanpa izin modul PO atau GRN tidak akan pernah diberikan data modul tersebut oleh AI.</p>
+          </div>
+          <div class="card">
+            <div class="card-title">4. Privasi Total &amp; Isolasi Multi-Klien</div>
+            <p class="card-desc">Model LLM berjalan lokal di server sendiri. Data, dokumen SOP, dan memori SQL Klien A terisolasi 100% dari Klien B.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 13: GLOSARIUM ISTILAH SINGKAT -->
+    <section class="slide" data-notes="Slide rujukan cepat jika Direktur menanyakan arti istilah teknis. Gunakan analogi sederhana: LLM = otak AI, RAG = buka buku SOP sebelum jawab, SSE = efek mengetik langsung, HMAC = stempel anti-palsu, RBAC = kartu akses ruangan, Read-Only = cuma boleh baca.">
+      <div class="slide-inner">
+        <div class="eyebrow amber" data-anim="1">Kamus Singkat</div>
+        <h2 data-anim="2">Pengertian Istilah Penting (Bahasa Sederhana)</h2>
+        <div class="grid-3" data-anim="3" style="gap:12px;margin-top:16px;">
+          <div class="card" style="padding:15px 16px;">
+            <div class="card-title">🧠 LLM (Large Language Model)</div>
+            <p class="card-desc" style="font-size:12.5px;">"Otak" AI (di sistem kita: <strong>Qwen 3.5</strong>) yang memahami bahasa manusia dan menyusun jawaban. Berjalan lokal di GPU sendiri.</p>
+          </div>
+          <div class="card" style="padding:15px 16px;">
+            <div class="card-title">📚 RAG (Retrieval-Augmented Generation)</div>
+            <p class="card-desc" style="font-size:12.5px;">Teknik AI "membuka &amp; mengambil isi buku SOP" (PDF/Word) yang relevan terlebih dahulu sebelum menyusun jawaban.</p>
+          </div>
+          <div class="card" style="padding:15px 16px;">
+            <div class="card-title">⚡ SSE (Server-Sent Events)</div>
+            <p class="card-desc" style="font-size:12.5px;">Jalur kirim data satu arah dari server agar jawaban AI muncul bertahap kata demi kata (efek mengetik), tidak perlu menunggu selesai dulu.</p>
+          </div>
+          <div class="card" style="padding:15px 16px;">
+            <div class="card-title">🔐 HMAC-SHA256 (Hash-based Message Authentication Code)</div>
+            <p class="card-desc" style="font-size:12.5px;">Rumus kriptografi "stempel sidik jari" memakai kunci rahasia. Jika data user diubah 1 huruf di browser, stempelnya rusak &amp; otomatis ditolak (<code>401</code>).</p>
+          </div>
+          <div class="card" style="padding:15px 16px;">
+            <div class="card-title">🪪 RBAC (Role-Based Access Control)</div>
+            <p class="card-desc" style="font-size:12.5px;">Pembatasan akses berdasarkan jabatan/menu user login. Staff tanpa izin PO tidak bisa meminta data PO ke AI.</p>
+          </div>
+          <div class="card" style="padding:15px 16px;">
+            <div class="card-title">👁️ Read-Only DB &amp; API Key</div>
+            <p class="card-desc" style="font-size:12.5px;"><strong>Read-Only</strong>: akun DB khusus baca (<code>SELECT</code> saja, anti-hapus). <strong>API Key</strong>: nomor identitas tiap aplikasi/klien.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 14: ONBOARDING & PENUTUP -->
+    <section class="slide" data-notes="Penutup: tunjukkan betapa cepatnya menambah klien/aplikasi baru (15-20 menit) dan sistem sudah siap dipakai untuk TPD maupun ekspansi ke klien-klien berikutnya.">
+      <div class="slide-inner" style="text-align:center;">
+        <div class="eyebrow" data-anim="1">Siap Ekspansi</div>
+        <h2 data-anim="2">Onboarding Klien Baru Hanya 15–20 Menit</h2>
+        <p class="lead" data-anim="3" style="margin:0 auto 24px;">
+          Dari sistem kosongan hingga AI aktif membaca SOP &amp; data live di aplikasi klien.
+        </p>
+        <div class="flow-row" data-anim="4" style="text-align:left;max-width:1040px;margin:0 auto 28px;">
+          <div class="flow-step"><div class="flow-num">1</div><strong>Buat Projek</strong><div class="card-desc" style="font-size:12px;">Input DSN Read-Only → otomatis dapat API Key &amp; Secret.</div></div>
+          <div class="flow-step"><div class="flow-num">2</div><strong>Isi Otak AI</strong><div class="card-desc" style="font-size:12px;">Set System Prompt, upload SOP, &amp; atur warna widget.</div></div>
+          <div class="flow-step"><div class="flow-num">3</div><strong>Tempel Script</strong><div class="card-desc" style="font-size:12px;">Klien pasang 1 baris <code>&lt;script&gt;</code> (+ 4 baris token jika ERP).</div></div>
+          <div class="flow-step"><div class="flow-num">4</div><strong>Latih &amp; Pantau</strong><div class="card-desc" style="font-size:12px;">Simpan 5–10 Memori SQL &amp; pantau Feedback 👍/👎.</div></div>
+        </div>
+        <div class="card" data-anim="5" style="max-width:680px;margin:0 auto;background:linear-gradient(135deg,#eef2ff,#ecfdf5);border-color:#c7d2fe;">
+          <div class="card-title" style="font-size:16px;">Terima Kasih — Siap untuk Demo Live &amp; Diskusi</div>
+          <p class="card-desc">My AI Console • Berjalan Mandiri di Server GPU Lokal</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="notes-box" class="notes-box">
+    <div class="notes-label">Catatan Presenter</div>
+    <div id="notes-text"></div>
+  </div>
+
+  <footer class="deck-footer">
+    <div class="nav-controls">
+      <button id="prev-btn" class="nav-btn" type="button">← Sebelumnya</button>
+      <span id="slide-counter" class="slide-counter">1 / 12</span>
+      <button id="next-btn" class="nav-btn" type="button">Berikutnya →</button>
+    </div>
+    <div class="hint">Navigasi: ← / → / Spasi • F Fullscreen • N Catatan Presenter</div>
+  </footer>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const progressBar = document.getElementById('progress-bar');
+    const counter = document.getElementById('slide-counter');
+    const prevBtn = document.getElementById('prev-btn');
+    const nextBtn = document.getElementById('next-btn');
+    const notesBox = document.getElementById('notes-box');
+    const notesText = document.getElementById('notes-text');
+    let idx = 0;
+
+    function render() {
+      slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+      progressBar.style.width = `${((idx + 1) / slides.length) * 100}%`;
+      counter.textContent = `${idx + 1} / ${slides.length}`;
+      prevBtn.disabled = idx === 0;
+      nextBtn.disabled = idx === slides.length - 1;
+      notesText.textContent = slides[idx].dataset.notes || '';
+    }
+
+    function go(delta) {
+      const next = Math.max(0, Math.min(slides.length - 1, idx + delta));
+      if (next !== idx) { idx = next; render(); }
+    }
+
+    prevBtn.addEventListener('click', () => go(-1));
+    nextBtn.addEventListener('click', () => go(1));
+    document.getElementById('notes-toggle').addEventListener('click', () => notesBox.classList.toggle('open'));
+    document.getElementById('fs-toggle').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
+      else if (e.key === 'Home') { idx = 0; render(); }
+      else if (e.key === 'End') { idx = slides.length - 1; render(); }
+      else if (e.key.toLowerCase() === 'n') { notesBox.classList.toggle('open'); }
+      else if (e.key.toLowerCase() === 'f') {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+        else document.exitFullscreen?.();
+      }
+    });
+
+    let touchX = 0;
+    document.addEventListener('touchstart', (e) => { touchX = e.changedTouches[0].screenX; }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].screenX - touchX;
+      if (Math.abs(dx) > 45) go(dx < 0 ? 1 : -1);
+    }, { passive: true });
+
+    render();
+  </script>
+</body>
+</html>
