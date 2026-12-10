@@ -92,6 +92,9 @@
     }
     .content { padding: 24px; max-width: 1240px; width: 100%; margin: 0 auto; display: grid; gap: 20px; }
     .content > *, .view-section > *, .card { min-width: 0; }
+    details, details div, pre { min-width: 0; max-width: 100%; }
+    pre { overflow-x: auto; box-sizing: border-box; }
+    details code { white-space: normal; word-break: break-word; }
 
     /* Cards & KPI */
     .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
