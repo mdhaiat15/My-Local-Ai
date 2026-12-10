@@ -91,6 +91,7 @@
       flex-shrink: 0;
     }
     .content { padding: 24px; max-width: 1240px; width: 100%; margin: 0 auto; display: grid; gap: 20px; }
+    .content > *, .view-section > *, .card { min-width: 0; }
 
     /* Cards & KPI */
     .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
@@ -136,6 +137,8 @@
       transition: background 0.15s, border-color 0.15s;
     }
     .btn:hover { background: var(--accent-hover); }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
     .btn-sm { height: 32px; padding: 0 12px; font-size: 12px; }
     .btn-icon { width: 32px; height: 32px; padding: 0; font-size: 15px; }
     .btn-ghost { background: #fff; color: #334155; border-color: var(--border); }
@@ -144,12 +147,16 @@
     .btn-danger:hover { background: #fecaca; }
 
     /* Tables */
-    .table-wrap { overflow-x: auto; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 13px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     th { font-size: 11px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; font-weight: 600; white-space: nowrap; }
+    tbody tr { transition: background 0.12s ease; }
+    tbody tr:hover { background: #f8fafc; }
     tbody tr:last-child td { border-bottom: none; }
     code { background: #f1f5f9; padding: 3px 7px; border-radius: 6px; font-size: 12px; color: #334155; white-space: nowrap; }
+    .copy-chip { cursor: pointer; transition: background 0.12s, color 0.12s; }
+    .copy-chip:hover { background: #e0e7ff; color: var(--accent); }
     .pill {
       display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px;
       border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap;
@@ -165,9 +172,9 @@
       display: inline-flex; align-items: center; gap: 6px; position: relative; white-space: nowrap;
     }
     .dropdown {
-      position: absolute; right: 0; top: 36px; min-width: 170px; background: #fff;
+      position: fixed; min-width: 190px; background: #fff;
       border: 1px solid var(--border); border-radius: 10px; padding: 5px;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14); z-index: 30;
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18); z-index: 55;
       display: flex; flex-direction: column; gap: 2px;
     }
     .drop-item {
@@ -203,8 +210,20 @@
       .sidebar.open { transform: translateX(0); }
       .main { margin-left: 0; }
       .menu-toggle { display: inline-flex; }
-      .content { padding: 16px; }
-      .topbar { padding: 0 16px; }
+      .content { padding: 16px; gap: 16px; }
+      .topbar { padding: 0 14px; }
+      .topbar-title { overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+      .card { padding: 16px; }
+    }
+    @media (max-width: 640px) {
+      .toolbar { flex-direction: column; align-items: stretch; }
+      .toolbar-filters { width: 100%; }
+      .toolbar-filters input, .toolbar-filters select, .toolbar > .btn { width: 100% !important; min-width: 0 !important; }
+      #fb-project-select, #fb-filter-select, #api-lang-select { width: 100% !important; min-width: 0 !important; }
+      #kb-form { flex-wrap: wrap; }
+      #kb-form .btn { width: 100%; }
+      #health-pill { display: none; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
@@ -313,32 +332,6 @@
                 </thead>
                 <tbody id="overview-tbody"></tbody>
               </table>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:16px;">
-            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
-            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
-              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
-            </p>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
-              <div>
-                <label for="sync-src">Projek Sumber</label>
-                <select id="sync-src"></select>
-              </div>
-              <div>
-                <label for="sync-dst">Projek Target</label>
-                <select id="sync-dst"></select>
-              </div>
-              <div>
-                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
-              </div>
-            </div>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
             </div>
           </div>
         </section>
@@ -545,32 +538,6 @@
               </table>
             </div>
           </div>
-
-          <div class="card" style="margin-top:16px;">
-            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
-            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
-              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
-            </p>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
-              <div>
-                <label for="sync-src">Projek Sumber</label>
-                <select id="sync-src"></select>
-              </div>
-              <div>
-                <label for="sync-dst">Projek Target</label>
-                <select id="sync-dst"></select>
-              </div>
-              <div>
-                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
-              </div>
-            </div>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
-            </div>
-          </div>
         </section>
 
         <!-- View: Feedback User -->
@@ -604,32 +571,6 @@
                 </thead>
                 <tbody id="m-fb-tbody"></tbody>
               </table>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:16px;">
-            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
-            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
-              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
-            </p>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
-              <div>
-                <label for="sync-src">Projek Sumber</label>
-                <select id="sync-src"></select>
-              </div>
-              <div>
-                <label for="sync-dst">Projek Target</label>
-                <select id="sync-dst"></select>
-              </div>
-              <div>
-                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
-              </div>
-            </div>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
             </div>
           </div>
         </section>
@@ -706,32 +647,6 @@
                 </thead>
                 <tbody id="kb-page-tbody"></tbody>
               </table>
-            </div>
-          </div>
-
-          <div class="card" style="margin-top:16px;">
-            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
-            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
-              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
-            </p>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
-              <div>
-                <label for="sync-src">Projek Sumber</label>
-                <select id="sync-src"></select>
-              </div>
-              <div>
-                <label for="sync-dst">Projek Target</label>
-                <select id="sync-dst"></select>
-              </div>
-              <div>
-                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
-              </div>
-            </div>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
-              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
             </div>
           </div>
         </section>
@@ -1043,16 +958,27 @@
         return matchQ && matchS;
       });
 
-      document.getElementById("projects-tbody").innerHTML = filtered
+      const tbody = document.getElementById("projects-tbody");
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:28px;">Tidak ada klien yang cocok dengan filter saat ini.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = filtered
         .map((p) => {
           const u = allUsage[p.id] || { total_tokens: 0 };
           const active = Number(p.is_active) === 1;
+          const signed = Number(p.require_signed_user) === 1;
           const snippet = `<script src="${location.origin}/widget.js" data-api-key="${p.api_key}" data-title="${p.name}"><\/script>`;
           return `
             <tr>
-              <td><strong>${esc(p.name)}</strong></td>
-              <td><code>${esc(p.api_key)}</code></td>
-              <td><span style="font-size:12px;color:var(--muted);">${p.db_dsn ? esc(p.db_dsn) : "-"}</span></td>
+              <td>
+                <strong>${esc(p.name)}</strong>
+                <div style="margin-top:3px;">
+                  <span style="font-size:11px;color:${signed ? "#0f766e" : "var(--muted)"};">${signed ? "🔒 Signed Token Wajib" : "🔓 Token Opsional"}</span>
+                </div>
+              </td>
+              <td><code class="copy-chip" data-copy="${esc(p.api_key)}" title="Klik untuk salin API Key">${esc(p.api_key)}</code></td>
+              <td><span style="font-size:12px;color:var(--muted);word-break:break-all;">${p.db_dsn ? esc(p.db_dsn) : "-"}</span></td>
               <td style="white-space:nowrap;">${Number(u.total_tokens).toLocaleString()} / ${Number(p.monthly_token_limit).toLocaleString()}</td>
               <td><span class="pill ${active ? "pill-on" : "pill-off"}">${active ? "Aktif" : "Nonaktif"}</span></td>
               <td style="text-align:right;">
@@ -1175,20 +1101,42 @@
       loadAll();
     });
 
+    function closeAllDropdowns() {
+      document.querySelectorAll(".dropdown").forEach((d) => d.classList.add("hidden"));
+    }
     document.addEventListener("click", (e) => {
-      if (!e.target.closest(".action-group")) {
-        document.querySelectorAll(".dropdown").forEach((d) => d.classList.add("hidden"));
+      if (!e.target.closest(".action-group")) closeAllDropdowns();
+    });
+    window.addEventListener("scroll", closeAllDropdowns, true);
+    window.addEventListener("resize", closeAllDropdowns);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeAllDropdowns();
+        modal.classList.add("hidden");
+        kbModal.classList.add("hidden");
       }
     });
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.add("hidden"); });
+    kbModal.addEventListener("click", (e) => { if (e.target === kbModal) kbModal.classList.add("hidden"); });
 
     document.getElementById("projects-tbody").addEventListener("click", async (e) => {
       const menuBtn = e.target.closest("[data-menu]");
       if (menuBtn) {
         const targetId = `menu-${menuBtn.getAttribute("data-menu")}`;
-        document.querySelectorAll(".dropdown").forEach((d) => {
-          if (d.id === targetId) d.classList.toggle("hidden");
-          else d.classList.add("hidden");
-        });
+        const targetEl = document.getElementById(targetId);
+        const wasHidden = targetEl ? targetEl.classList.contains("hidden") : true;
+        closeAllDropdowns();
+        if (targetEl && wasHidden) {
+          targetEl.classList.remove("hidden");
+          const rect = menuBtn.getBoundingClientRect();
+          const menuH = targetEl.offsetHeight || 190;
+          const menuW = targetEl.offsetWidth || 190;
+          const spaceBelow = window.innerHeight - rect.bottom;
+          const top = spaceBelow < menuH + 12 ? Math.max(8, rect.top - menuH - 6) : rect.bottom + 6;
+          const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.right - menuW));
+          targetEl.style.top = `${top}px`;
+          targetEl.style.left = `${left}px`;
+        }
         return;
       }
       const widgetBtn = e.target.closest("[data-widget]");
