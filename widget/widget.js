@@ -7,11 +7,12 @@
   const configUrl = (scriptEl && scriptEl.dataset.configUrl) || `${apiBase}/v1/widget/config`;
   const feedbackUrl = (scriptEl && scriptEl.dataset.feedbackUrl) || `${apiBase}/v1/feedback`;
   const apiKey = (scriptEl && scriptEl.dataset.apiKey) || (scriptEl && scriptEl.dataset.chatUrl ? "" : "demo-key-123");
-  const userContext = (scriptEl && (scriptEl.dataset.userId || scriptEl.dataset.userName || scriptEl.dataset.userRole))
+  const userContext = (scriptEl && (scriptEl.dataset.userId || scriptEl.dataset.userName || scriptEl.dataset.userRole || scriptEl.dataset.userPermissions))
     ? {
         user_id: scriptEl.dataset.userId || "",
         user_name: scriptEl.dataset.userName || "",
         user_role: scriptEl.dataset.userRole || "",
+        permissions: scriptEl.dataset.userPermissions || "",
       }
     : null;
 

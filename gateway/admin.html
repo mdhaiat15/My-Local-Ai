@@ -315,6 +315,32 @@
               </table>
             </div>
           </div>
+
+          <div class="card" style="margin-top:16px;">
+            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
+            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
+              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
+            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
+              <div>
+                <label for="sync-src">Projek Sumber</label>
+                <select id="sync-src"></select>
+              </div>
+              <div>
+                <label for="sync-dst">Projek Target</label>
+                <select id="sync-dst"></select>
+              </div>
+              <div>
+                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
+            </div>
+          </div>
         </section>
 
         <!-- View: Projects / Clients -->
@@ -345,6 +371,32 @@
                 </thead>
                 <tbody id="projects-tbody"></tbody>
               </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:16px;">
+            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
+            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
+              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
+            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
+              <div>
+                <label for="sync-src">Projek Sumber</label>
+                <select id="sync-src"></select>
+              </div>
+              <div>
+                <label for="sync-dst">Projek Target</label>
+                <select id="sync-dst"></select>
+              </div>
+              <div>
+                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
             </div>
           </div>
         </section>
@@ -493,6 +545,32 @@
               </table>
             </div>
           </div>
+
+          <div class="card" style="margin-top:16px;">
+            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
+            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
+              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
+            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
+              <div>
+                <label for="sync-src">Projek Sumber</label>
+                <select id="sync-src"></select>
+              </div>
+              <div>
+                <label for="sync-dst">Projek Target</label>
+                <select id="sync-dst"></select>
+              </div>
+              <div>
+                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
+            </div>
+          </div>
         </section>
 
         <!-- View: Feedback User -->
@@ -526,6 +604,32 @@
                 </thead>
                 <tbody id="m-fb-tbody"></tbody>
               </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:16px;">
+            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
+            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
+              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
+            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
+              <div>
+                <label for="sync-src">Projek Sumber</label>
+                <select id="sync-src"></select>
+              </div>
+              <div>
+                <label for="sync-dst">Projek Target</label>
+                <select id="sync-dst"></select>
+              </div>
+              <div>
+                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
             </div>
           </div>
         </section>
@@ -602,6 +706,32 @@
                 </thead>
                 <tbody id="kb-page-tbody"></tbody>
               </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:16px;">
+            <h2 style="margin:0 0 6px;font-size:15px;">🔄 Sinkronisasi Otak AI Antar-Projek (Dev → Staging → Prod)</h2>
+            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
+              Salin System Prompt, Widget Config, Learned Queries, atau Knowledge Base dari satu projek ke projek lain <strong>tanpa menimpa API Key &amp; Database DSN</strong> target.
+            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
+              <div>
+                <label for="sync-src">Projek Sumber</label>
+                <select id="sync-src"></select>
+              </div>
+              <div>
+                <label for="sync-dst">Projek Target</label>
+                <select id="sync-dst"></select>
+              </div>
+              <div>
+                <button id="sync-run-btn" class="btn" type="button" style="width:100%;">🔄 Sinkronkan Sekarang</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-prompt" type="checkbox" checked style="width:auto;" /> System Prompt</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-widget" type="checkbox" checked style="width:auto;" /> Widget Config &amp; Quick Prompts</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-lq" type="checkbox" checked style="width:auto;" /> Learned Queries (SQL)</label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;"><input id="sync-kb" type="checkbox" style="width:auto;" /> Knowledge Base (timpa)</label>
             </div>
           </div>
         </section>
@@ -1131,6 +1261,17 @@
       } else if (allProjects.length) {
         const def = allProjects.find((p) => p.api_key === "tpd-readonly-key") || allProjects[0];
         fbProjectSelect.value = String(def.id);
+      }
+
+      const syncSrc = document.getElementById("sync-src");
+      const syncDst = document.getElementById("sync-dst");
+      if (syncSrc && syncDst) {
+        const prevS = syncSrc.value, prevD = syncDst.value;
+        syncSrc.innerHTML = optsHtml;
+        syncDst.innerHTML = optsHtml;
+        if (prevS && allProjects.some((p) => String(p.id) === prevS)) syncSrc.value = prevS;
+        if (prevD && allProjects.some((p) => String(p.id) === prevD)) syncDst.value = prevD;
+        else if (allProjects.length > 1) syncDst.value = String(allProjects[1].id);
       }
 
       if (mProjectSelect.value && !document.getElementById("view-memory").classList.contains("hidden")) {
@@ -1917,6 +2058,34 @@ export default function MyAiWidget({ apiKey }: { apiKey: string }) {
       await navigator.clipboard.writeText(apiLangCode.textContent || "");
       showToast("Contoh kode disalin!");
     });
+    document.getElementById("sync-run-btn")?.addEventListener("click", async () => {
+      const src = Number(document.getElementById("sync-src").value);
+      const dst = Number(document.getElementById("sync-dst").value);
+      if (!src || !dst || src === dst) { showToast("Pilih projek sumber dan target yang berbeda"); return; }
+      if (!confirm("Sinkronkan otak AI dari projek sumber ke projek target? (API Key & DB DSN target tetap aman)")) return;
+      const btn = document.getElementById("sync-run-btn");
+      btn.disabled = true;
+      try {
+        const res = await api(`/admin/projects/${dst}/sync`, {
+          method: "POST",
+          body: JSON.stringify({
+            source_project_id: src,
+            sync_prompt: document.getElementById("sync-prompt").checked,
+            sync_widget: document.getElementById("sync-widget").checked,
+            sync_learned_queries: document.getElementById("sync-lq").checked,
+            sync_knowledge: document.getElementById("sync-kb").checked,
+          }),
+        });
+        const s = res.synced || {};
+        showToast(`Sinkron selesai! Learned SQL: ${s.learned_upserted || 0}, KB: ${s.knowledge_copied || 0}`);
+        loadAll();
+      } catch (err) {
+        showToast(err.message || "Gagal sinkronisasi");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     renderApiSnippet();
 
     // Realtime auto-refresh tiap 5 detik (pause saat modal atau dropdown terbuka)

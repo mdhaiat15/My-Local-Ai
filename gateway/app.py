@@ -288,7 +288,22 @@ class ChatRequest(BaseModel):
     user_context: dict | None = None
 
 
+class SyncProjectRequest(BaseModel):
+    source_project_id: int
+    sync_prompt: bool = True
+    sync_widget: bool = True
+    sync_knowledge: bool = False
+    sync_learned_queries: bool = True
+
+
 _PERSONAL_Q_RE = re.compile(r"\b(aku|saya|gue|gw|milikku|punyaku|my|me)\b", re.IGNORECASE)
+
+
+def _has_restricted_permissions(user_context: dict | None) -> bool:
+    if not user_context or not isinstance(user_context, dict):
+        return False
+    perms = str(user_context.get("permissions") or "").strip().lower()
+    return bool(perms and perms != "all")
 
 
 def _format_user_context_prompt(user_context: dict | None) -> str:
@@ -301,9 +316,19 @@ def _format_user_context_prompt(user_context: dict | None) -> str:
         parts.append(f"nama={user_context['user_name']}")
     if user_context.get("user_role"):
         parts.append(f"role={user_context['user_role']}")
+    perms = str(user_context.get("permissions") or "").strip()
+    if perms:
+        parts.append(f"hak_akses_modul={perms}")
     if not parts:
         return ""
-    return "\n\n[Konteks User Sedang Login: " + ", ".join(parts) + "]"
+    out = "\n\n[Konteks User Sedang Login: " + ", ".join(parts) + "]"
+    if perms and perms.lower() != "all":
+        out += (
+            "\nATURAN KEAMANAN HAK AKSES (WAJIB): User HANYA memiliki izin untuk modul yang tertulis di "
+            f"hak_akses_modul ({perms}). Jika user menanyakan data modul di luar daftar tersebut, "
+            "DILARANG membuat/menjalankan query SQL dan jawab sopan bahwa akun Anda tidak memiliki hak akses untuk data modul tersebut."
+        )
+    return out
 
 
 class CreateProjectRequest(BaseModel):
@@ -464,7 +489,7 @@ async def chat(
 
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
     last_user_msg = messages[-1]["content"] if messages else ""
-    is_personal = bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)
+    is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)) or _has_restricted_permissions(payload.user_context)
     cached_reply = None if is_personal else _get_cached_answer(project["id"], messages)
     if cached_reply is not None:
         return {
@@ -609,7 +634,7 @@ async def chat_stream(
                 return
 
         last_user_msg = messages[-1]["content"] if messages else ""
-        is_personal = bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)
+        is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(payload.user_context)) or _has_restricted_permissions(payload.user_context)
         cached_reply = None if is_personal else _get_cached_answer(project["id"], messages)
         if cached_reply is not None:
             yield _sse_event("delta", {"text": cached_reply})
@@ -1005,6 +1030,59 @@ def resolve_project_feedback(project_id: int, fb_id: int) -> dict:
                 raise HTTPException(status_code=404, detail="Feedback not found")
         conn.commit()
     return {"resolved": fb_id}
+
+
+@app.post("/admin/projects/{target_id}/sync", dependencies=[Depends(require_admin)])
+def sync_project_brain(target_id: int, payload: SyncProjectRequest) -> dict:
+    """Selectively sync prompt, widget_config, knowledge_chunks, and/or learned_queries between projects without overwriting api_key or db_dsn."""
+    src_id = payload.source_project_id
+    if src_id == target_id:
+        raise HTTPException(status_code=400, detail="Project sumber dan target tidak boleh sama")
+    summary: dict[str, int | bool] = {"prompt": False, "widget": False, "knowledge_copied": 0, "learned_upserted": 0}
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, system_prompt, widget_config FROM projects WHERE id IN (%s, %s)", (src_id, target_id))
+            found = {r["id"]: r for r in cur.fetchall()}
+            if src_id not in found or target_id not in found:
+                raise HTTPException(status_code=404, detail="Project sumber atau target tidak ditemukan")
+            src = found[src_id]
+            if payload.sync_prompt:
+                cur.execute("UPDATE projects SET system_prompt = %s WHERE id = %s", (src["system_prompt"], target_id))
+                summary["prompt"] = True
+            if payload.sync_widget:
+                cur.execute("UPDATE projects SET widget_config = %s WHERE id = %s", (src["widget_config"], target_id))
+                summary["widget"] = True
+            if payload.sync_knowledge:
+                cur.execute("DELETE FROM knowledge_chunks WHERE project_id = %s", (target_id,))
+                cur.execute(
+                    """
+                    INSERT INTO knowledge_chunks (project_id, source_name, content, embedding)
+                    SELECT %s, source_name, content, embedding FROM knowledge_chunks WHERE project_id = %s
+                    """,
+                    (target_id, src_id),
+                )
+                summary["knowledge_copied"] = cur.rowcount
+            if payload.sync_learned_queries:
+                cur.execute("SELECT question, sql_query, hit_count FROM learned_queries WHERE project_id = %s", (src_id,))
+                src_lqs = cur.fetchall()
+                cur.execute("SELECT id, question FROM learned_queries WHERE project_id = %s", (target_id,))
+                dst_map = {r["question"].strip().lower(): r["id"] for r in cur.fetchall()}
+                upserted = 0
+                for row in src_lqs:
+                    qk = row["question"].strip().lower()
+                    if qk in dst_map:
+                        cur.execute("UPDATE learned_queries SET sql_query = %s WHERE id = %s", (row["sql_query"], dst_map[qk]))
+                    else:
+                        cur.execute(
+                            "INSERT INTO learned_queries (project_id, question, sql_query, hit_count) VALUES (%s, %s, %s, %s)",
+                            (target_id, row["question"], row["sql_query"], row["hit_count"]),
+                        )
+                        dst_map[qk] = cur.lastrowid
+                    upserted += 1
+                summary["learned_upserted"] = upserted
+        conn.commit()
+    _ANSWER_CACHE.clear()
+    return {"ok": True, "source_project_id": src_id, "target_project_id": target_id, "synced": summary}
 
 
 @app.post("/admin/projects/{project_id}/rotate-key", dependencies=[Depends(require_admin)])
