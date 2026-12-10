@@ -139,18 +139,32 @@ Tempelkan 1 baris tag `<script>` sebelum tag penutup `</body>` di halaman aplika
 </script>
 ```
 
-### Cara 2 — Mode Proxy Backend (Jika API Key Ingin Disembunyikan di Server Klien)
-Tambahkan atribut `data-chat-url` menuju endpoint proxy internal aplikasi klien:
+### Cara 2 — Mode Login / ERP dengan Signed User Token (`data-user-token` / HMAC-SHA256) ⭐
+Untuk aplikasi yang memiliki login & hak akses berbeda per user (seperti ERP, HRIS, Portal Member), aktifkan **`Wajib Signed User Token`** di menu **Projek & Klien → Edit**.
+- Simpan `MYAI_API_KEY` dan `MYAI_SIGNING_SECRET` di `.env` backend klien (**jangan pernah** taruh `Signing Secret` di HTML/JS browser).
+- Backend klien menandatangani identitas user (`user_id`, `user_name`, `user_role`, `permissions`, `exp`) dengan `HMAC-SHA256` (4 baris kode — contoh PHP, CI3, Laravel, Node.js, dan Python tersedia langsung di menu **⚙️ Integrasi & API**):
+  ```php
+  $p = rtrim(strtr(base64_encode(json_encode([
+      'user_id'     => $_SESSION['user_id'],
+      'user_name'   => $_SESSION['user_name'],
+      'user_role'   => $_SESSION['user_role'],
+      'permissions' => $_SESSION['permissions'],
+      'exp'         => time() + 3600,
+  ])), '+/', '-_'), '=');
+  $userToken = $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET']);
+  ```
+- Tempel 1 baris `<script>` di layout/footer klien:
+  ```html
+  <script
+    src="http://103.152.141.126:8080/widget.js"
+    data-api-key="<?= htmlspecialchars($_ENV['MYAI_API_KEY'], ENT_QUOTES, 'UTF-8') ?>"
+    data-user-token="<?= htmlspecialchars($userToken, ENT_QUOTES, 'UTF-8') ?>"
+    defer>
+  </script>
+  ```
+- Gateway My AI memverifikasi tanda tangan di server sebelum memproses chat: token palsu/diedit di Inspect Element, kedaluwarsa (`exp`), atau kosong saat mode wajib aktif otomatis ditolak dengan **`401 Unauthorized`**.
 
-```html
-<script
-  src="http://103.152.141.126:8080/widget.js"
-  data-api-key="API_KEY_PROJECT_KLIEN"
-  data-chat-url="/api/ai-proxy/chat">
-</script>
-```
-
-### Cara 3 — Integrasi Langsung via REST API
+### Cara 3 — Integrasi Langsung via REST API (Custom UI / Headless)
 Semua endpoint API klien menggunakan header `X-API-Key: <API_KEY_PROJECT_KLIEN>` dan `Content-Type: application/json`:
 
 1. **Chat Non-Stream (`POST /v1/chat`)**
@@ -158,20 +172,35 @@ Semua endpoint API klien menggunakan header `X-API-Key: <API_KEY_PROJECT_KLIEN>`
    curl -X POST http://103.152.141.126:8080/v1/chat \
      -H "Content-Type: application/json" \
      -H "X-API-Key: API_KEY_PROJECT_KLIEN" \
-     -d '{"messages":[{"role":"user","content":"Tampilkan 3 PO terbaru"}]}'
+     -d '{"messages":[{"role":"user","content":"Tampilkan 3 PO terbaru"}],"user_token":"<opsional_atau_wajib_jika_signed_aktif>"}'
    ```
 2. **Chat Streaming SSE (`POST /v1/chat/stream`)**
    Mengembalikan stream `text/event-stream` dengan event `status`, `delta`, dan `done`.
-3. **Endpoint Kompatibel Gemini (`POST /v1beta/models/{model}:generateContent`)**
-   Mendukung aplikasi lama yang sudah memakai format request/response Gemini API (cukup ganti base URL endpoint menjadi `http://103.152.141.126:8080/v1beta/models/` dan kirim API key project).
+3. **Widget Config (`GET /v1/widget-config`) & Feedback (`POST /v1/feedback`)**
+   Mengambil konfigurasi tampilan/quick prompts dari Admin dan mengirim rating 👍 / 👎 dari UI chat kustom agar masuk ke menu **💬 Feedback User**.
+4. **Endpoint Kompatibel Gemini (`POST /v1beta/models/{model}:generateContent`)**
+   Mendukung aplikasi lama yang sudah memakai format request/response Gemini API.
+
+### Step-by-Step Onboarding Klien Baru dari 0 (Kosongan)
+1. **Persiapan Klien**: klien membuat 1 user DB *read-only* (`ai_readonly`, izin `SELECT` saja — opsional jika butuh baca data live) dan menyiapkan 1–2 dokumen SOP/panduan bisnis (`.pdf`, `.docx`, `.md`).
+2. **Setup di Admin My AI**:
+   - **🏢 Projek & Klien → `+ Tambah Klien Baru`**: isi nama, limit token, dan DSN DB Read-Only → sistem otomatis men-generate `API Key` & `Signing Secret`.
+   - **Edit Klien**: centang **Wajib Signed User Token** jika aplikasi pakai login/RBAC, lalu salin `API Key` & `Signing Secret`.
+   - **📚 Knowledge Base**: isi aturan & kepribadian AI pada kartu **🧠 Aturan & Perilaku AI (System Prompt)**, lalu upload dokumen SOP/panduan.
+   - **🎨 Kustomisasi Widget**: atur judul, warna brand, welcome message, dan quick prompts.
+3. **Pasang di Aplikasi Klien**:
+   - Mode Publik (tanpa login): tempel 1 baris `<script data-api-key="...">` (0 kode backend).
+   - Mode Login/ERP: simpan 2 variabel `.env` + 4 baris kode generate `data-user-token` (salin dari menu **⚙️ Integrasi & API**) + 1 baris `<script>`.
+4. **Latih Pertanyaan Kunci**: di menu **🧠 Memori & Latihan AI**, simpan 5–10 pertanyaan bisnis utama (✨ Generate SQL → ▶ Test Run SQL → Simpan).
+5. **Verifikasi & Pantau**: uji sebagai Admin & User biasa, lalu pantau kuota di **📊 Overview** dan laporan user di **💬 Feedback User**.
 
 ### Contoh Integrasi yang Sudah Berjalan di TPD Purchasing
 - **Konfigurasi Staging** (`src/application/config/ai.php`):
-  - `use_myai_widget = true`
-  - `myai_widget_url = 'http://103.152.141.126:8080/widget.js'`
-  - `myai_api_key = '<API_KEY_STAGING>'`
+  - `myai_widget_url = 'http://103.152.141.126:8080/widget.js'` *(sementara via Cloudflare Tunnel `https://redhead-ringtones-alien-wines.trycloudflare.com/widget.js` untuk menghindari NAT Loopback di Wi-Fi kantor)*
+  - `myai_api_key` & `myai_signing_secret` untuk Project 4 (`TPD Staging (Read-Only)`) dengan **`Wajib Signed User Token = ON`**.
+  - `render_myai_widget()` di `src/application/helpers/tpd_helper.php` menandatangani konteks user & permissions via HMAC-SHA256 dan hanya mencetak `data-api-key` + `data-user-token` (tanpa atribut role/permissions mentah di HTML).
   - Guard `$is_live_env` otomatis mematikan modul AI pada domain produksi (`purchasing.monstera.co`, `tpd-live`, `34.101.163.167`).
-- **Konfigurasi Lokal** (`src/application/config/ai_local.php`, tidak di-commit): meng-override `myai_api_key` ke key lokal (`tpd-readonly-key`).
+- **Konfigurasi Lokal** (`src/application/config/ai_local.php`, tidak di-commit): meng-override `myai_api_key` & `myai_signing_secret` ke Project 2 (`TPD Lokal`).
 
 ---
 
