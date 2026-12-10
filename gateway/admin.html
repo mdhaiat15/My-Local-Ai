@@ -2155,11 +2155,30 @@ export default function MyAiWidget({ apiKey }: { apiKey: string }) {
       }
     });
 
-    document.getElementById("f-secret-copy")?.addEventListener("click", async () => {
-      const val = document.getElementById("f-secret").value;
-      if (!val) return;
-      await navigator.clipboard.writeText(val);
-      showToast("Signing Secret disalin!");
+    async function copyText(text, okMsg = "Disalin ke clipboard!") {
+      if (!text) return;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        showToast(okMsg);
+      } catch (e) {
+        showToast("Gagal menyalin, silakan salin manual");
+      }
+    }
+
+    document.getElementById("f-secret-copy")?.addEventListener("click", () => {
+      copyText(document.getElementById("f-secret").value, "Signing Secret disalin!");
     });
 
     const TOKEN_SNIPPETS = {
@@ -2284,10 +2303,8 @@ print(res.json()["reply"])`,
       if (tokenLangSelect && tokenLangCode) tokenLangCode.textContent = TOKEN_SNIPPETS[tokenLangSelect.value] || "";
     }
     tokenLangSelect?.addEventListener("change", renderTokenSnippet);
-    document.getElementById("token-copy-code-btn")?.addEventListener("click", async () => {
-      if (!tokenLangCode) return;
-      await navigator.clipboard.writeText(tokenLangCode.textContent);
-      showToast("Kode Signed User Token disalin!");
+    document.getElementById("token-copy-code-btn")?.addEventListener("click", () => {
+      if (tokenLangCode) copyText(tokenLangCode.textContent, "Kode Signed User Token disalin!");
     });
 
     const chatApiLangSelect = document.getElementById("chat-api-lang-select");
@@ -2296,10 +2313,8 @@ print(res.json()["reply"])`,
       if (chatApiLangSelect && chatApiLangCode) chatApiLangCode.textContent = CHAT_API_SNIPPETS[chatApiLangSelect.value] || "";
     }
     chatApiLangSelect?.addEventListener("change", renderChatApiSnippet);
-    document.getElementById("chat-api-copy-btn")?.addEventListener("click", async () => {
-      if (!chatApiLangCode) return;
-      await navigator.clipboard.writeText(chatApiLangCode.textContent);
-      showToast("Kode Chat API disalin!");
+    document.getElementById("chat-api-copy-btn")?.addEventListener("click", () => {
+      if (chatApiLangCode) copyText(chatApiLangCode.textContent, "Kode Chat API disalin!");
     });
 
     renderTokenSnippet();
