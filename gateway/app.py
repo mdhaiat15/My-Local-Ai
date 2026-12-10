@@ -504,6 +504,7 @@ async def chat(
     payload: ChatRequest,
     project: dict = Depends(get_project_by_key),
 ) -> dict:
+    resolved_user_ctx = _resolve_user_context(project, payload)
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -538,7 +539,6 @@ async def chat(
                 },
             }
 
-    resolved_user_ctx = _resolve_user_context(project, payload)
     messages = [{"role": m.role, "content": m.content} for m in payload.messages]
     last_user_msg = messages[-1]["content"] if messages else ""
     is_personal = (bool(_PERSONAL_Q_RE.search(last_user_msg)) and bool(resolved_user_ctx)) or _has_restricted_permissions(resolved_user_ctx)
