@@ -2195,18 +2195,31 @@ $userToken = $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET']);
 
 // Tempel di HTML sebelum </body>:
 echo '<script src="${location.origin}/widget.js" data-api-key="' . $_ENV['MYAI_API_KEY'] . '" data-user-token="' . $userToken . '" defer><\\/script>';`,
-      ci3: `// application/config/ai.php:
-// $config['myai_api_key'] = 'proj_xxx';
+      ci3: `// 1. application/config/ai.php:
+// $config['myai_widget_url']     = '${location.origin}/widget.js';
+// $config['myai_api_key']        = 'proj_xxx';
 // $config['myai_signing_secret'] = 'sec_xxx';
-$p = rtrim(strtr(base64_encode(json_encode([
-  'user_id'     => $this->session->userdata('user_id'),
-  'user_name'   => $this->session->userdata('user_fullname'),
-  'user_role'   => $this->session->userdata('is_admin') ? 'admin' : 'user',
-  'permissions' => 'PO, PR',
-  'exp'         => time() + 7200,
-])), '+/', '-_'), '=');
-$token = $p . '.' . hash_hmac('sha256', $p, $this->config->item('myai_signing_secret', 'ai'));`,
-      laravel: `// .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+
+// 2. application/helpers/myai_helper.php:
+function render_myai_widget() {
+  $ci =& get_instance();
+  if (!$ci->session->userdata('user_id')) return '';
+  $ci->config->load('ai', TRUE, TRUE);
+  $p = rtrim(strtr(base64_encode(json_encode(array(
+    'user_id'     => $ci->session->userdata('user_id'),
+    'user_name'   => $ci->session->userdata('user_fullname'),
+    'user_role'   => $ci->session->userdata('role'),
+    'permissions' => $ci->session->userdata('permissions'),
+    'exp'         => time() + 7200,
+  ))), '+/', '-_'), '=');
+  $token = $p . '.' . hash_hmac('sha256', $p, $ci->config->item('myai_signing_secret', 'ai'));
+  return '<script src="' . $ci->config->item('myai_widget_url', 'ai') . '" data-api-key="' . $ci->config->item('myai_api_key', 'ai') . '" data-user-token="' . $token . '" defer><\\/script>';
+}
+
+// 3. Tempel 1 baris di application/views/layout/footer.php (sebelum </body>):
+// <?php if (function_exists('render_myai_widget')) echo render_myai_widget(); ?>`,
+      laravel: `// 1. .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+// 2. Di Controller / View Composer:
 $user = auth()->user();
 $p = rtrim(strtr(base64_encode(json_encode([
   'user_id'     => $user->id,
@@ -2215,8 +2228,12 @@ $p = rtrim(strtr(base64_encode(json_encode([
   'permissions' => $user->getPermissionNames()->implode(', '),
   'exp'         => now()->addHour()->timestamp,
 ])), '+/', '-_'), '=');
-$myaiToken = $p . '.' . hash_hmac('sha256', $p, config('services.myai.secret'));`,
-      nodejs: `// .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+$myaiToken = $p . '.' . hash_hmac('sha256', $p, config('services.myai.secret'));
+
+// 3. Tempel di Blade layout (resources/views/layouts/app.blade.php, sebelum </body>):
+// <script src="${location.origin}/widget.js" data-api-key="{{ env('MYAI_API_KEY') }}" data-user-token="{{ $myaiToken }}" defer><\\/script>`,
+      nodejs: `// 1. .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+// 2. Helper di backend Express / Next.js:
 const crypto = require('crypto');
 function createMyAiToken(user) {
   const p = Buffer.from(JSON.stringify({
@@ -2228,9 +2245,13 @@ function createMyAiToken(user) {
   })).toString('base64url');
   const sig = crypto.createHmac('sha256', process.env.MYAI_SIGNING_SECRET).update(p).digest('hex');
   return \`\${p}.\${sig}\`;
-}`,
+}
+
+// 3. Tempel di template footer (EJS/HTML, sebelum </body>):
+// <script src="${location.origin}/widget.js" data-api-key="<%= process.env.MYAI_API_KEY %>" data-user-token="<%= myaiToken %>" defer><\\/script>`,
       python: `import base64, hashlib, hmac, json, os, time
 
+# 1. Helper di backend FastAPI / Django:
 def create_myai_token(user: dict) -> str:
     payload = {
         "user_id": user["id"],
@@ -2241,7 +2262,10 @@ def create_myai_token(user: dict) -> str:
     }
     p = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
     sig = hmac.new(os.environ["MYAI_SIGNING_SECRET"].encode(), p.encode(), hashlib.sha256).hexdigest()
-    return f"{p}.{sig}"`,
+    return f"{p}.{sig}"
+
+# 2. Tempel di template footer (Jinja2/Django, sebelum </body>):
+# <script src="${location.origin}/widget.js" data-api-key="{{ myai_api_key }}" data-user-token="{{ myai_token }}" defer><\\/script>`,
     };
 
     const CHAT_API_SNIPPETS = {
