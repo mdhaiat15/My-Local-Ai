@@ -219,7 +219,7 @@
       .toolbar { flex-direction: column; align-items: stretch; }
       .toolbar-filters { width: 100%; }
       .toolbar-filters input, .toolbar-filters select, .toolbar > .btn { width: 100% !important; min-width: 0 !important; }
-      #fb-project-select, #fb-filter-select, #api-lang-select { width: 100% !important; min-width: 0 !important; }
+      #fb-project-select, #fb-filter-select, #api-lang-select, #token-lang-select, #chat-api-lang-select { width: 100% !important; min-width: 0 !important; }
       #kb-form { flex-wrap: wrap; }
       #kb-form .btn { width: 100%; }
       #health-pill { display: none; }
@@ -578,6 +578,18 @@
         <!-- View: Knowledge Base -->
         <section id="view-knowledge" class="view-section hidden" style="display:grid;gap:16px;">
           <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+              <div>
+                <h2 style="margin:0;font-size:15px;">🧠 Aturan &amp; Perilaku AI (System Prompt)</h2>
+                <p style="margin:4px 0 0;font-size:12.5px;color:var(--muted);">
+                  <strong>System Prompt</strong> dibaca AI di <strong>setiap chat</strong> (kepribadian, aturan bisnis, batasan akses). Berbeda dengan <strong>Knowledge Base</strong> di bawah yang hanya dicari saat user bertanya topik terkait.
+                </p>
+              </div>
+              <button id="kb-save-prompt-btn" class="btn btn-sm" type="button">💾 Simpan System Prompt</button>
+            </div>
+            <textarea id="kb-system-prompt" rows="7" placeholder="Pilih klien di bawah untuk melihat atau mengedit System Prompt..." style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.55;"></textarea>
+          </div>
+          <div class="card">
             <h2 style="margin:0 0 12px;font-size:15px;">Upload Dokumen Knowledge Klien</h2>
             <form id="kb-page-form" style="display:grid;gap:12px;">
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
@@ -658,13 +670,71 @@
             <div id="engine-info" style="font-size:13px;color:var(--muted);">Memuat...</div>
           </div>
           <div class="card">
-            <h2 style="margin:0 0 10px;font-size:15px;">Cara Pasang di Website Klien (0 Kode Backend)</h2>
-            <p style="font-size:13px;color:var(--muted);margin-top:0;">
-              Salin snippet <code>&lt;script&gt;</code> dari tombol <strong>Salin Script</strong> pada menu <strong>Projek &amp; Klien</strong>, lalu tempel sebelum <code>&lt;/body&gt;</code> di aplikasi klien.
+            <h2 style="margin:0 0 10px;font-size:15px;">1. Pasang Widget di Website Klien</h2>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:14px;">
+              <div style="border:1px solid var(--border);border-left:4px solid #10b981;border-radius:10px;padding:12px 14px;background:#f8fafc;">
+                <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Mode A — Website Publik (Tanpa Login)</div>
+                <p style="font-size:12.5px;color:var(--muted);margin:0;">
+                  <strong>0 kode backend.</strong> Matikan <em>Wajib Signed User Token</em> di Edit Klien, klik <strong>Salin Script</strong> di menu <strong>Projek &amp; Klien</strong>, lalu tempel sebelum <code>&lt;/body&gt;</code>.
+                </p>
+              </div>
+              <div style="border:1px solid var(--border);border-left:4px solid #4f46e5;border-radius:10px;padding:12px 14px;background:#f8fafc;">
+                <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Mode B — Aplikasi Login / ERP (Signed User Token)</div>
+                <p style="font-size:12.5px;color:var(--muted);margin:0;">
+                  Aktifkan <em>Wajib Signed User Token</em>, simpan <code>MYAI_API_KEY</code> &amp; <code>MYAI_SIGNING_SECRET</code> di <code>.env</code> server klien, lalu generate <code>data-user-token</code> (4 baris kode).
+                </p>
+              </div>
+            </div>
+            <details style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:#ffffff;">
+              <summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--text);">🔐 Contoh Kode Signed User Token (Mode B — PHP / CI3 / Laravel / Node.js / Python)</summary>
+              <div style="margin-top:12px;display:grid;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <div style="font-size:12.5px;color:var(--muted);">Salin ke backend klien untuk menandatangani <code>user_id</code>, <code>user_role</code>, &amp; <code>permissions</code>:</div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <select id="token-lang-select" style="width:auto;min-width:200px;">
+                      <option value="php_native">PHP Native (PHP 7.4 / 8.x)</option>
+                      <option value="ci3">CodeIgniter 3 (CI3)</option>
+                      <option value="laravel">Laravel (10 / 11 / 12)</option>
+                      <option value="nodejs">Node.js (Express / Next.js)</option>
+                      <option value="python">Python (FastAPI / Django)</option>
+                    </select>
+                    <button id="token-copy-code-btn" class="btn btn-sm btn-ghost" type="button">📋 Salin Kode</button>
+                  </div>
+                </div>
+                <pre id="token-lang-code" style="margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:8px;font-size:11.5px;line-height:1.5;overflow:auto;max-height:320px;"></pre>
+              </div>
+            </details>
+          </div>
+
+          <div class="card">
+            <h2 style="margin:0 0 6px;font-size:15px;">2. Chat API untuk Custom UI / Headless (Opsional)</h2>
+            <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px;">
+              Jika klien ingin membuat tampilan chat sendiri (React, Vue, Mobile App, atau Bot WA/Telegram) tanpa <code>widget.js</code>, panggil endpoint berikut dengan header <code>X-API-Key: &lt;API_KEY&gt;</code>:
             </p>
-            <p style="font-size:13px;color:var(--muted);margin-bottom:0;">
-              Jika klien berlangganan fitur baca database live, minta klien membuat 1 user read-only <code>ai_readonly</code> (izin <code>SELECT</code> saja) pada database-nya (<strong>PostgreSQL</strong>, <strong>MySQL / MariaDB</strong>, atau <strong>SQL Server / MSSQL</strong>) dan masukkan DSN-nya di form Tambah/Edit Klien.
-            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px;font-size:12px;">
+              <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;"><code>POST /v1/chat</code><div style="color:var(--muted);margin-top:2px;">Balasan lengkap JSON</div></div>
+              <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;"><code>POST /v1/chat/stream</code><div style="color:var(--muted);margin-top:2px;">Streaming ketikan real-time (SSE)</div></div>
+              <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;"><code>GET /v1/widget-config</code><div style="color:var(--muted);margin-top:2px;">Ambil judul &amp; quick prompts</div></div>
+              <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;"><code>POST /v1/feedback</code><div style="color:var(--muted);margin-top:2px;">Kirim rating 👍 / 👎 ke Admin</div></div>
+            </div>
+            <details style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:#ffffff;">
+              <summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--text);">⚡ Contoh Panggil Chat API (cURL / PHP / Node.js / Python)</summary>
+              <div style="margin-top:12px;display:grid;gap:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <div style="font-size:12.5px;color:var(--muted);">Otomatis terhubung ke Knowledge Base, DB Read-Only, Memori SQL, &amp; Kuota klien:</div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <select id="chat-api-lang-select" style="width:auto;min-width:190px;">
+                      <option value="curl">cURL (Terminal)</option>
+                      <option value="php">PHP (cURL)</option>
+                      <option value="nodejs">Node.js (fetch)</option>
+                      <option value="python">Python (requests)</option>
+                    </select>
+                    <button id="chat-api-copy-btn" class="btn btn-sm btn-ghost" type="button">📋 Salin Kode</button>
+                  </div>
+                </div>
+                <pre id="chat-api-lang-code" style="margin:0;padding:12px;background:#0f172a;color:#e2e8f0;border-radius:8px;font-size:11.5px;line-height:1.5;overflow:auto;max-height:320px;"></pre>
+              </div>
+            </details>
           </div>
           <div class="card">
             <h2 style="margin:0 0 12px;font-size:15px;">Opsi Koneksi Data Live Klien</h2>
@@ -1632,9 +1702,32 @@
     });
 
     const kbPageSelect = document.getElementById("kb-page-project");
+    const kbPromptTextarea = document.getElementById("kb-system-prompt");
+    function syncKbSystemPrompt() {
+      const p = allProjects.find((x) => String(x.id) === String(kbPageSelect.value));
+      if (kbPromptTextarea) kbPromptTextarea.value = p ? (p.system_prompt || "") : "";
+    }
+    document.getElementById("kb-save-prompt-btn").addEventListener("click", async () => {
+      const pid = kbPageSelect.value;
+      if (!pid) return;
+      const btn = document.getElementById("kb-save-prompt-btn");
+      btn.disabled = true;
+      try {
+        await api(`/admin/projects/${pid}`, {
+          method: "PATCH",
+          body: JSON.stringify({ system_prompt: kbPromptTextarea.value.trim() }),
+        });
+        const p = allProjects.find((x) => String(x.id) === String(pid));
+        if (p) p.system_prompt = kbPromptTextarea.value.trim();
+        showToast("System Prompt berhasil disimpan");
+      } finally {
+        btn.disabled = false;
+      }
+    });
     async function loadKbPageList() {
       const pid = kbPageSelect.value;
       if (!pid) return;
+      syncKbSystemPrompt();
       const rows = await api(`/admin/projects/${pid}/knowledge`);
       document.getElementById("kb-page-tbody").innerHTML = rows.length
         ? rows.map((r) => `
@@ -2060,6 +2153,148 @@ export default function MyAiWidget({ apiKey }: { apiKey: string }) {
       showToast("Signing Secret disalin!");
     });
 
+    const TOKEN_SNIPPETS = {
+      php_native: `// .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+$payload = [
+  'user_id'     => $_SESSION['user_id'],
+  'user_name'   => $_SESSION['user_name'],
+  'user_role'   => $_SESSION['user_role'],   // 'admin' atau 'user'
+  'permissions' => $_SESSION['permissions'], // misal 'PO, PR' atau 'all'
+  'exp'         => time() + 3600,
+];
+$p = rtrim(strtr(base64_encode(json_encode($payload)), '+/', '-_'), '=');
+$userToken = $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET']);
+
+// Tempel di HTML sebelum </body>:
+echo '<script src="${location.origin}/widget.js" data-api-key="' . $_ENV['MYAI_API_KEY'] . '" data-user-token="' . $userToken . '" defer><\\/script>';`,
+      ci3: `// application/config/ai.php:
+// $config['myai_api_key'] = 'proj_xxx';
+// $config['myai_signing_secret'] = 'sec_xxx';
+$p = rtrim(strtr(base64_encode(json_encode([
+  'user_id'     => $this->session->userdata('user_id'),
+  'user_name'   => $this->session->userdata('user_fullname'),
+  'user_role'   => $this->session->userdata('is_admin') ? 'admin' : 'user',
+  'permissions' => 'PO, PR',
+  'exp'         => time() + 7200,
+])), '+/', '-_'), '=');
+$token = $p . '.' . hash_hmac('sha256', $p, $this->config->item('myai_signing_secret', 'ai'));`,
+      laravel: `// .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+$user = auth()->user();
+$p = rtrim(strtr(base64_encode(json_encode([
+  'user_id'     => $user->id,
+  'user_name'   => $user->name,
+  'user_role'   => $user->role,
+  'permissions' => $user->getPermissionNames()->implode(', '),
+  'exp'         => now()->addHour()->timestamp,
+])), '+/', '-_'), '=');
+$myaiToken = $p . '.' . hash_hmac('sha256', $p, config('services.myai.secret'));`,
+      nodejs: `// .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
+const crypto = require('crypto');
+function createMyAiToken(user) {
+  const p = Buffer.from(JSON.stringify({
+    user_id: user.id,
+    user_name: user.name,
+    user_role: user.role,
+    permissions: user.permissions,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })).toString('base64url');
+  const sig = crypto.createHmac('sha256', process.env.MYAI_SIGNING_SECRET).update(p).digest('hex');
+  return \`\${p}.\${sig}\`;
+}`,
+      python: `import base64, hashlib, hmac, json, os, time
+
+def create_myai_token(user: dict) -> str:
+    payload = {
+        "user_id": user["id"],
+        "user_name": user["name"],
+        "user_role": user["role"],
+        "permissions": user.get("permissions", "all"),
+        "exp": int(time.time()) + 3600,
+    }
+    p = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+    sig = hmac.new(os.environ["MYAI_SIGNING_SECRET"].encode(), p.encode(), hashlib.sha256).hexdigest()
+    return f"{p}.{sig}"`,
+    };
+
+    const CHAT_API_SNIPPETS = {
+      curl: `curl -X POST ${location.origin}/v1/chat \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: proj_xxx_api_key_klien" \\
+  -d '{
+    "messages": [
+      { "role": "user", "content": "Berapa total PO bulan ini?" }
+    ],
+    "user_token": "<opsional_atau_wajib_jika_signed_token_aktif>"
+  }'`,
+      php: `$ch = curl_init('${location.origin}/v1/chat');
+curl_setopt_array($ch, [
+  CURLOPT_POST           => true,
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_HTTPHEADER     => [
+    'Content-Type: application/json',
+    'X-API-Key: ' . $_ENV['MYAI_API_KEY'],
+  ],
+  CURLOPT_POSTFIELDS     => json_encode([
+    'messages'   => [['role' => 'user', 'content' => 'Berapa total PO bulan ini?']],
+    'user_token' => $userToken,
+  ]),
+]);
+$res = json_decode(curl_exec($ch), true);
+curl_close($ch);
+echo $res['reply'];`,
+      nodejs: `const res = await fetch('${location.origin}/v1/chat', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-API-Key': process.env.MYAI_API_KEY,
+  },
+  body: JSON.stringify({
+    messages: [{ role: 'user', content: 'Berapa total PO bulan ini?' }],
+    user_token: userToken,
+  }),
+});
+const data = await res.json();
+console.log(data.reply);`,
+      python: `import os, requests
+
+res = requests.post(
+    "${location.origin}/v1/chat",
+    headers={"X-API-Key": os.environ["MYAI_API_KEY"]},
+    json={
+        "messages": [{"role": "user", "content": "Berapa total PO bulan ini?"}],
+        "user_token": user_token,
+    },
+    timeout=60,
+)
+print(res.json()["reply"])`,
+    };
+
+    const tokenLangSelect = document.getElementById("token-lang-select");
+    const tokenLangCode = document.getElementById("token-lang-code");
+    function renderTokenSnippet() {
+      if (tokenLangSelect && tokenLangCode) tokenLangCode.textContent = TOKEN_SNIPPETS[tokenLangSelect.value] || "";
+    }
+    tokenLangSelect?.addEventListener("change", renderTokenSnippet);
+    document.getElementById("token-copy-code-btn")?.addEventListener("click", async () => {
+      if (!tokenLangCode) return;
+      await navigator.clipboard.writeText(tokenLangCode.textContent);
+      showToast("Kode Signed User Token disalin!");
+    });
+
+    const chatApiLangSelect = document.getElementById("chat-api-lang-select");
+    const chatApiLangCode = document.getElementById("chat-api-lang-code");
+    function renderChatApiSnippet() {
+      if (chatApiLangSelect && chatApiLangCode) chatApiLangCode.textContent = CHAT_API_SNIPPETS[chatApiLangSelect.value] || "";
+    }
+    chatApiLangSelect?.addEventListener("change", renderChatApiSnippet);
+    document.getElementById("chat-api-copy-btn")?.addEventListener("click", async () => {
+      if (!chatApiLangCode) return;
+      await navigator.clipboard.writeText(chatApiLangCode.textContent);
+      showToast("Kode Chat API disalin!");
+    });
+
+    renderTokenSnippet();
+    renderChatApiSnippet();
     renderApiSnippet();
 
     // Realtime auto-refresh tiap 5 detik (pause saat modal atau dropdown terbuka)
