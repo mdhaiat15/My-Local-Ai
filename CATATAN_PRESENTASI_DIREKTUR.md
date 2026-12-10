@@ -5,6 +5,17 @@
 
 ---
 
+## 0. Spesifikasi Server AI Saat Ini (`D-SHARINGPRO`)
+
+- **OS:** Windows 11 Pro
+- **CPU:** Intel Core i7-9700K @ 3.60GHz (8 Cores)
+- **RAM:** 16 GB
+- **GPU:** NVIDIA GeForce GTX 1660 Ti — **6 GB VRAM**
+- **Model AI:** `Qwen3.5-4B-Q4_K_M.gguf` (4,2B parameter, ~3,02 GB, context `16.128` token, berjalan via `llama.cpp` di GPU)
+- **Backend & DB:** Python 3.12 + FastAPI + Uvicorn + MariaDB 13.1 (`my_ai`)
+
+---
+
 ## 1. Alur Cara Kerja Sistem (Wajib Dikuasai — 6 Langkah)
 
 1. **User mengetik pertanyaan di aplikasi (misal TPD)**  
