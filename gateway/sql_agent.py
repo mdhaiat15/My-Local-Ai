@@ -795,14 +795,14 @@ async def _prepare_sql_or_direct(
 
     rows: list[dict[str, Any]] | None = None
     last_err: Exception | None = None
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             rows = run_readonly_query(db_dsn, candidate_sql)
             last_err = None
             break
         except Exception as exc:
             last_err = exc
-            if attempt == 1:
+            if attempt == 2:
                 break
             fix_resp = await http_client.post(
                 endpoint,

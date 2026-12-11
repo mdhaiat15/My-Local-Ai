@@ -588,8 +588,12 @@
                   <strong>System Prompt</strong> dibaca AI di <strong>setiap chat</strong> (kepribadian, aturan bisnis, batasan akses). Berbeda dengan <strong>Knowledge Base</strong> di bawah yang hanya dicari saat user bertanya topik terkait.
                 </p>
               </div>
-              <button id="kb-save-prompt-btn" class="btn btn-sm" type="button">💾 Simpan System Prompt</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button id="kb-gen-prompt-btn" class="btn btn-sm btn-ghost" type="button" disabled title="Upload minimal 1 dokumen Knowledge Base terlebih dahulu">✨ Generate System Prompt dengan AI</button>
+                <button id="kb-save-prompt-btn" class="btn btn-sm" type="button">💾 Simpan System Prompt</button>
+              </div>
             </div>
+            <div id="kb-gen-prompt-hint" style="font-size:12px;color:var(--muted);margin-bottom:8px;">Upload minimal 1 dokumen Knowledge Base di bawah terlebih dahulu agar tombol Generate AI aktif.</div>
             <textarea id="kb-system-prompt" rows="7" placeholder="Pilih klien di bawah untuk melihat atau mengedit System Prompt..." style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.55;"></textarea>
           </div>
           <div class="card">
@@ -883,6 +887,11 @@
           </label>
         </div>
         <div>
+          <label for="f-origins">Allowed Origins / Domain Whitelist (Opsional, pisahkan koma)</label>
+          <input id="f-origins" type="text" placeholder="Contoh: https://purchasing.monstera.co, http://tpd-staging.34.34.221.91.nip.io" />
+          <div style="font-size:11px;color:var(--muted);margin-top:3px;">Kosongkan untuk izinkan semua domain. Jika diisi, request browser dari domain lain otomatis ditolak (<code>403 Forbidden</code>).</div>
+        </div>
+        <div>
           <label for="f-dsn">Database DSN Read-Only (Opsional — PostgreSQL / MySQL / MariaDB / MSSQL)</label>
           <input id="f-dsn" type="text" placeholder="postgresql://... | mysql://... | mariadb://... | mssql://..." />
           <div id="f-dsn-hint" style="font-size:11px;color:var(--muted);margin-top:3px;">Format: <code>postgresql://user:pass@host:5432/db</code>, <code>mysql://user:pass@host:3306/db</code>, <code>mariadb://...</code>, atau <code>mssql://user:pass@host:1433/db</code>. Kosongkan saat edit jika tidak ingin mengubah DSN.</div>
@@ -1116,6 +1125,7 @@
       document.getElementById("f-name").value = project ? project.name : "";
       document.getElementById("f-limit").value = project ? project.monthly_token_limit : 500000;
       document.getElementById("f-enforce-limit").checked = project ? Number(project.enforce_token_limit) === 1 : false;
+      document.getElementById("f-origins").value = project ? (project.allowed_origins || "") : "";
       document.getElementById("f-dsn").value = "";
       document.getElementById("f-prompt").value = project ? (project.system_prompt || "") : "";
       document.getElementById("f-dsn-hint").classList.toggle("hidden", !project);
@@ -1162,6 +1172,7 @@
         name: document.getElementById("f-name").value.trim(),
         monthly_token_limit: Number(document.getElementById("f-limit").value),
         enforce_token_limit: document.getElementById("f-enforce-limit").checked ? 1 : 0,
+        allowed_origins: document.getElementById("f-origins").value.trim(),
         system_prompt: document.getElementById("f-prompt").value.trim(),
       };
       if (id) {
@@ -1733,11 +1744,44 @@
         btn.disabled = false;
       }
     });
+    const kbGenPromptBtn = document.getElementById("kb-gen-prompt-btn");
+    const kbGenPromptHint = document.getElementById("kb-gen-prompt-hint");
+    kbGenPromptBtn?.addEventListener("click", async () => {
+      const pid = kbPageSelect.value;
+      if (!pid) return;
+      kbGenPromptBtn.disabled = true;
+      const orig = kbGenPromptBtn.textContent;
+      kbGenPromptBtn.textContent = "⏳ Menyusun System Prompt dari Dokumen...";
+      try {
+        const res = await api(`/admin/projects/${pid}/generate-prompt`, { method: "POST" });
+        if (res.system_prompt) {
+          kbPromptTextarea.value = res.system_prompt;
+          showToast("Draf System Prompt selesai dibuat — silakan review lalu klik Simpan!");
+        }
+      } catch (err) {
+        showToast(err.message || "Gagal generate System Prompt");
+      } finally {
+        kbGenPromptBtn.textContent = orig;
+        kbGenPromptBtn.disabled = false;
+      }
+    });
     async function loadKbPageList() {
       const pid = kbPageSelect.value;
       if (!pid) return;
       syncKbSystemPrompt();
       const rows = await api(`/admin/projects/${pid}/knowledge`);
+      const hasDocs = Array.isArray(rows) && rows.length > 0;
+      if (kbGenPromptBtn) {
+        kbGenPromptBtn.disabled = !hasDocs;
+        kbGenPromptBtn.title = hasDocs
+          ? "Susun draf System Prompt otomatis dari dokumen Knowledge Base"
+          : "Upload minimal 1 dokumen Knowledge Base terlebih dahulu";
+      }
+      if (kbGenPromptHint) {
+        kbGenPromptHint.textContent = hasDocs
+          ? `✅ ${rows.length} dokumen Knowledge Base tersedia — klik "✨ Generate System Prompt dengan AI" untuk menyusun aturan otomatis.`
+          : "⚠️ Upload minimal 1 dokumen Knowledge Base di bawah terlebih dahulu agar tombol Generate AI aktif.";
+      }
       document.getElementById("kb-page-tbody").innerHTML = rows.length
         ? rows.map((r) => `
             <tr>

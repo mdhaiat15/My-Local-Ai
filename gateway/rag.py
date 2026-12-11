@@ -196,6 +196,7 @@ async def search_relevant_chunks(
     if not rows:
         return []
 
+    q_tokens = {t for t in re.findall(r"[a-z0-9_/-]{2,}", query.lower()) if len(t) >= 2}
     has_embeddings = any(r.get("embedding_json") for r in rows)
     if has_embeddings:
         q_emb = await get_embedding(http_client, llm_base_url, query, embed_model)
@@ -208,8 +209,11 @@ async def search_relevant_chunks(
                 try:
                     c_emb = json.loads(raw_emb)
                     sim = cosine_similarity(q_emb, c_emb)
-                    if sim > 0.25:
-                        vec_scored.append((sim, r["content"]))
+                    content_low = (r["content"] or "").lower()
+                    kw_hits = sum(1 for tok in q_tokens if tok in content_low) if q_tokens else 0
+                    hybrid_score = sim + min(0.45, kw_hits * 0.12)
+                    if hybrid_score > 0.25:
+                        vec_scored.append((hybrid_score, r["content"]))
                 except Exception:
                     continue
             if vec_scored:

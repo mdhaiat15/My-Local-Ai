@@ -1141,7 +1141,7 @@
     };
     meta.appendChild(cbtn);
 
-    if (apiKey && questionText) {
+    if ((apiKey || (scriptEl && scriptEl.dataset.feedbackUrl)) && questionText) {
       ["up", "down"].forEach((rating) => {
         const fb = document.createElement("button");
         fb.type = "button";
@@ -1153,7 +1153,7 @@
           try {
             await fetch(feedbackUrl, {
               method: "POST",
-              headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+              headers: apiKey ? { "Content-Type": "application/json", "X-API-Key": apiKey } : { "Content-Type": "application/json" },
               body: JSON.stringify({ question: questionText, reply: rawText, rating }),
             });
             fb.textContent = rating === "up" ? "👍 Makasih" : "👎 Tercatat";
@@ -1250,7 +1250,7 @@
       const headers = { "Content-Type": "application/json" };
       if (apiKey) headers["X-API-Key"] = apiKey;
 
-      const useStream = chatUrl.endsWith("/v1/chat") || /stream/i.test(chatUrl);
+      const useStream = chatUrl.endsWith("/v1/chat") || /stream/i.test(chatUrl) || Boolean(scriptEl && scriptEl.dataset.chatUrl);
       const targetUrl = chatUrl.endsWith("/v1/chat") ? `${apiBase}/v1/chat/stream` : chatUrl;
       const res = await fetch(targetUrl, {
         method: "POST",

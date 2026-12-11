@@ -117,6 +117,9 @@ def init_db() -> None:
             cur.execute("SHOW COLUMNS FROM projects LIKE 'enforce_token_limit'")
             if not cur.fetchone():
                 cur.execute("ALTER TABLE projects ADD COLUMN enforce_token_limit TINYINT(1) NOT NULL DEFAULT 0 AFTER monthly_token_limit")
+            cur.execute("SHOW COLUMNS FROM projects LIKE 'allowed_origins'")
+            if not cur.fetchone():
+                cur.execute("ALTER TABLE projects ADD COLUMN allowed_origins VARCHAR(1000) NULL AFTER enforce_token_limit")
             cur.execute("SELECT id FROM projects WHERE signing_secret IS NULL OR signing_secret = ''")
             for row_s in cur.fetchall():
                 cur.execute("UPDATE projects SET signing_secret = %s WHERE id = %s", (f"sec_{secrets.token_hex(24)}", row_s["id"]))
@@ -399,6 +402,7 @@ class UpdateProjectRequest(BaseModel):
     is_active: int | None = Field(default=None, ge=0, le=1)
     require_signed_user: int | None = Field(default=None, ge=0, le=1)
     enforce_token_limit: int | None = Field(default=None, ge=0, le=1)
+    allowed_origins: str | None = Field(default=None, max_length=1000)
 
 
 class WidgetConfigRequest(BaseModel):
@@ -430,6 +434,40 @@ class FeedbackRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     reply: str = Field(default="", max_length=8000)
     rating: str = Field(..., pattern="^(up|down)$")
+
+
+_RECENT_SQL_BY_Q: dict[tuple[int, str], str] = {}
+
+
+def _remember_sql(project_id: int, question: str, sql_used: str | None) -> None:
+    if not sql_used or not question:
+        return
+    clean_sql = sql_used.strip()
+    if not re.match(r"^(SELECT|WITH)\b", clean_sql, re.IGNORECASE):
+        return
+    key = (project_id, re.sub(r"\s+", " ", question.strip().lower()))
+    if len(_RECENT_SQL_BY_Q) > 500:
+        _RECENT_SQL_BY_Q.clear()
+    _RECENT_SQL_BY_Q[key] = clean_sql
+
+
+def _append_closing_footer(reply: str, last_user_msg: str) -> str:
+    if not reply or "👍" in reply or len(reply.strip()) < 15:
+        return reply
+    q = (last_user_msg or "").lower()
+    if "po" in q:
+        followup = "Apakah ada pertanyaan lanjutan mengenai PO tersebut (misalnya siapa yang meng-approve, detail item, atau status GRN-nya)?"
+    elif "pr" in q:
+        followup = "Apakah ada pertanyaan lanjutan mengenai PR tersebut (misalnya status approval atau PO turunannya)?"
+    elif any(k in q for k in ("stok", "stock", "barang", "item", "grn")):
+        followup = "Apakah ada pertanyaan lanjutan mengenai stok/barang tersebut (misalnya riwayat permintaan atau pengeluarannya)?"
+    else:
+        followup = "Apakah ada pertanyaan lanjutan terkait informasi di atas?"
+    return (
+        f"{reply.rstrip()}\n\n"
+        f"{followup}\n"
+        f"*Jika jawaban ini membantu, silakan klik 👍 agar saya bisa mengingatnya — atau 👎 jika perlu diperbaiki.*"
+    )
 
 
 def _default_widget_config(project_name: str = "My AI Assistant") -> dict:
@@ -478,7 +516,10 @@ def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="Invalid admin key")
 
 
-def get_project_by_key(x_api_key: str | None = Header(default=None)) -> dict:
+def get_project_by_key(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict:
     if not x_api_key:
         raise HTTPException(status_code=401, detail="Missing X-API-Key header")
     with get_db() as conn:
@@ -490,6 +531,19 @@ def get_project_by_key(x_api_key: str | None = Header(default=None)) -> dict:
             project = cur.fetchone()
     if not project:
         raise HTTPException(status_code=401, detail="Invalid or inactive project API key")
+    raw_origins = (project.get("allowed_origins") or "").strip()
+    if raw_origins:
+        req_origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
+        if not req_origin:
+            ref = (request.headers.get("referer") or "").strip()
+            if ref:
+                m_ref = re.match(r"^(https?://[^/]+)", ref, re.IGNORECASE)
+                if m_ref:
+                    req_origin = m_ref.group(1).lower()
+        if req_origin:
+            allowed = {o.strip().rstrip("/").lower() for o in raw_origins.split(",") if o.strip()}
+            if allowed and "*" not in allowed and req_origin not in allowed:
+                raise HTTPException(status_code=403, detail=f"Origin '{req_origin}' is not allowed for this project")
     return project
 
 
@@ -580,7 +634,9 @@ async def chat(
     effective_prompt = (
         f"{project['system_prompt']}{_format_user_context_prompt(resolved_user_ctx)}\n\n"
         "ATURAN TAMPILAN WAJIB: JANGAN PERNAH gunakan tabel Markdown (format | kolom | ...). "
-        "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat."
+        "Untuk perbandingan, daftar, atau ringkasan, selalu gunakan judul per bagian (### ...) diikuti bullet points (- **Label**: isi) agar rapi dan tidak sempit di widget chat.\n"
+        "ATURAN PENUTUP WAJIB: Tutup setiap jawaban informatif dengan 1 kalimat pertanyaan lanjutan yang relevan dengan topik barusan (ala asisten proaktif), "
+        "diikuti ajakan halus 1 kalimat untuk menekan tombol 👍 jika membantu atau 👎 jika perlu diperbaiki."
     )
     if rag_chunks:
         rag_context = "\n\n".join(f"[{i+1}] {c}" for i, c in enumerate(rag_chunks))
@@ -597,7 +653,7 @@ async def chat(
     if project.get("db_dsn"):
         try:
             with get_db() as lq_conn:
-                reply, prompt_tokens, completion_tokens, _ = await answer_with_sql_agent(
+                reply, prompt_tokens, completion_tokens, sql_used = await answer_with_sql_agent(
                     http_client=app.state.http_client,
                     llm_base_url=settings.llm_base_url,
                     llm_api_key=settings.llm_api_key,
@@ -609,6 +665,9 @@ async def chat(
                     db_conn=None if is_personal else lq_conn,
                     project_id=0 if is_personal else project["id"],
                 )
+            if not is_personal and sql_used:
+                _remember_sql(project["id"], last_user_msg, sql_used)
+            reply = _append_closing_footer(reply, last_user_msg)
             total_tokens = prompt_tokens + completion_tokens
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"LLM backend error: {exc}") from exc
@@ -764,7 +823,14 @@ async def chat_stream(
                         elif ev_type == "delta":
                             yield _sse_event("delta", {"text": ev_val})
                         elif ev_type == "done":
-                            full_reply, prompt_tokens, completion_tokens, _ = ev_val
+                            full_reply, prompt_tokens, completion_tokens, sql_used = ev_val
+                            if not is_personal and sql_used:
+                                _remember_sql(project["id"], last_user_msg, sql_used)
+                            if full_reply and "👍" not in full_reply and len(full_reply.strip()) >= 15:
+                                footer_extra = _append_closing_footer(full_reply, last_user_msg)[len(full_reply):]
+                                if footer_extra:
+                                    yield _sse_event("delta", {"text": footer_extra})
+                                    full_reply += footer_extra
             else:
                 yield _sse_event("status", {"text": "Menyusun jawaban..."})
                 endpoint = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
@@ -846,6 +912,8 @@ def submit_widget_feedback(
     project: dict = Depends(get_project_by_key),
 ) -> dict:
     """Store user thumbs up/down feedback from the client widget for admin review."""
+    auto_learned = False
+    q_clean = payload.question.strip()
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -853,10 +921,30 @@ def submit_widget_feedback(
                 INSERT INTO chat_feedback (project_id, question, reply, rating)
                 VALUES (%s, %s, %s, %s)
                 """,
-                (project["id"], payload.question.strip(), payload.reply.strip(), payload.rating),
+                (project["id"], q_clean, payload.reply.strip(), payload.rating),
             )
+            if payload.rating == "up":
+                q_norm = re.sub(r"\s+", " ", q_clean.lower())
+                recent_sql = _RECENT_SQL_BY_Q.get((project["id"], q_norm))
+                if recent_sql:
+                    cur.execute(
+                        "SELECT id FROM learned_queries WHERE project_id = %s AND LOWER(TRIM(question)) = %s LIMIT 1",
+                        (project["id"], q_norm),
+                    )
+                    existing = cur.fetchone()
+                    if existing:
+                        cur.execute(
+                            "UPDATE learned_queries SET sql_query = %s, hit_count = hit_count + 1 WHERE id = %s",
+                            (recent_sql, existing["id"]),
+                        )
+                    else:
+                        cur.execute(
+                            "INSERT INTO learned_queries (project_id, question, sql_query, hit_count) VALUES (%s, %s, %s, 1)",
+                            (project["id"], q_clean, recent_sql),
+                        )
+                    auto_learned = True
         conn.commit()
-    return {"status": "ok"}
+    return {"status": "ok", "auto_learned": auto_learned}
 
 
 @app.post("/v1/general/chat/stream")
@@ -921,7 +1009,7 @@ def list_projects() -> list[dict]:
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, signing_secret, require_signed_user, monthly_token_limit, enforce_token_limit, is_active, created_at FROM projects ORDER BY id DESC"
+                "SELECT id, name, api_key, system_prompt, db_dsn, widget_config, signing_secret, require_signed_user, monthly_token_limit, enforce_token_limit, allowed_origins, is_active, created_at FROM projects ORDER BY id DESC"
             )
             rows = cur.fetchall()
     result = []
@@ -956,6 +1044,70 @@ def update_project_widget_config(project_id: int, payload: WidgetConfigRequest) 
                 raise HTTPException(status_code=404, detail="Project not found")
         conn.commit()
     return {"id": project_id, "widget_config": clean_cfg}
+
+
+@app.post("/admin/projects/{project_id}/generate-prompt", dependencies=[Depends(require_admin)])
+async def generate_project_system_prompt(project_id: int) -> dict:
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, name, db_dsn FROM projects WHERE id = %s", (project_id,))
+            proj = cur.fetchone()
+            if not proj:
+                raise HTTPException(status_code=404, detail="Project not found")
+            cur.execute(
+                "SELECT source_name, content FROM knowledge_chunks WHERE project_id = %s ORDER BY id ASC LIMIT 24",
+                (project_id,),
+            )
+            chunks = cur.fetchall()
+    if not chunks:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload minimal 1 dokumen Knowledge Base terlebih dahulu agar AI memiliki dasar untuk menyusun System Prompt.",
+        )
+
+    sources = sorted({c["source_name"] for c in chunks if c.get("source_name")})
+    kb_excerpt = "\n\n".join(
+        f"[{c['source_name']}] {(c['content'] or '').strip()[:450]}"
+        for c in chunks
+    )[:7500]
+    db_hint = "Projek ini juga terhubung ke database read-only live." if proj.get("db_dsn") else "Projek ini hanya menjawab dari dokumen Knowledge Base (tanpa database live)."
+
+    prompt_messages = [
+        {
+            "role": "system",
+            "content": (
+                "Kamu adalah Senior AI Prompt Engineer. Tugasmu menyusun System Prompt Bahasa Indonesia yang ringkas, tegas, dan akurat "
+                "untuk asisten AI perusahaan berdasarkan dokumen Knowledge Base yang diberikan. "
+                "JANGAN mengarang fakta atau fitur yang tidak ada di dokumen. "
+                "Tulis langsung isi System Prompt tanpa pembuka/penutup basa-basi, mencakup: "
+                "1) Peran & Identitas Asisten, 2) Ruang Lingkup & Aturan Bisnis Inti, 3) Istilah/Singkatan Penting dari Dokumen, "
+                "4) Gaya Bahasa & Format Jawaban, 5) Batasan Keamanan & Hak Akses."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Nama Projek: {proj['name']}\n"
+                f"Status Database: {db_hint}\n"
+                f"Dokumen Referensi: {', '.join(sources)}\n\n"
+                f"Cuplikan Isi Dokumen:\n{kb_excerpt}"
+            ),
+        },
+    ]
+    llm_payload = {
+        "model": settings.llm_model,
+        "messages": prompt_messages,
+        "temperature": 0.2,
+        "max_tokens": 900,
+        "stream": False,
+    }
+    resp = await app.state.http_client.post(f"{settings.llm_base_url}/chat/completions", json=llm_payload, timeout=90.0)
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"LLM error: {resp.text[:200]}")
+    generated = (resp.json()["choices"][0]["message"]["content"] or "").strip()
+    if not generated:
+        raise HTTPException(status_code=502, detail="LLM mengembalikan hasil kosong")
+    return {"project_id": project_id, "sources": sources, "system_prompt": generated}
 
 
 @app.get("/admin/projects/{project_id}/learned-queries", dependencies=[Depends(require_admin)])
