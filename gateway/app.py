@@ -1281,8 +1281,8 @@ def sync_project_brain(target_id: int, payload: SyncProjectRequest) -> dict:
                 cur.execute("DELETE FROM knowledge_chunks WHERE project_id = %s", (target_id,))
                 cur.execute(
                     """
-                    INSERT INTO knowledge_chunks (project_id, source_name, content, embedding)
-                    SELECT %s, source_name, content, embedding FROM knowledge_chunks WHERE project_id = %s
+                    INSERT INTO knowledge_chunks (project_id, source_name, content, embedding_json)
+                    SELECT %s, source_name, content, embedding_json FROM knowledge_chunks WHERE project_id = %s
                     """,
                     (target_id, src_id),
                 )
@@ -1334,9 +1334,10 @@ def update_project(project_id: int, payload: UpdateProjectRequest) -> dict:
     values = list(updates.values()) + [project_id]
     with get_db() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"UPDATE projects SET {set_clause} WHERE id = %s", values)
-            if cur.rowcount == 0:
+            cur.execute("SELECT id FROM projects WHERE id = %s", (project_id,))
+            if not cur.fetchone():
                 raise HTTPException(status_code=404, detail="Project not found")
+            cur.execute(f"UPDATE projects SET {set_clause} WHERE id = %s", values)
         conn.commit()
     return {"status": "updated", "id": project_id}
 
@@ -1345,6 +1346,7 @@ def update_project(project_id: int, payload: UpdateProjectRequest) -> dict:
 def delete_project(project_id: int) -> dict:
     with get_db() as conn:
         with conn.cursor() as cur:
+            cur.execute("DELETE FROM chat_feedback WHERE project_id = %s", (project_id,))
             cur.execute("DELETE FROM learned_queries WHERE project_id = %s", (project_id,))
             cur.execute("DELETE FROM knowledge_chunks WHERE project_id = %s", (project_id,))
             cur.execute("DELETE FROM usage_logs WHERE project_id = %s", (project_id,))
