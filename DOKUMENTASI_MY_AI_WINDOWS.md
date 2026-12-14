@@ -163,6 +163,20 @@ Untuk aplikasi yang memiliki login & hak akses berbeda per user (seperti ERP, HR
   </script>
   ```
 - Gateway My AI memverifikasi tanda tangan di server sebelum memproses chat: token palsu/diedit di Inspect Element, kedaluwarsa (`exp`), atau kosong saat mode wajib aktif otomatis ditolak dengan **`401 Unauthorized`**.
+- **Allowed Origins (Domain Whitelist)** & **Blokir Otomatis Kuota Bulanan (`HTTP 429`)** dapat diaktifkan per projek langsung di modal **Edit Klien** (request browser dari domain luar otomatis ditolak **`403 Forbidden`**).
+- **Mode Backend Proxy (Keamanan Maksimal — 0 Rahasia di Browser):** jika klien ingin `API Key`, `User Token`, dan URL server My AI 100% tidak terlihat di HTML maupun Network browser, cukup pasang 1 controller proxy kecil di backend klien lalu panggil widget dengan:
+  ```html
+  <script src="http://103.152.141.126:8080/widget.js"
+    data-chat-url="/ai_proxy/chat"
+    data-feedback-url="/ai_proxy/feedback" defer></script>
+  ```
+
+### Fitur Kecerdasan & Self-Learning Terbaru (Task 11 Des)
+- **Follow-up Kontekstual & Ajakan Feedback:** setiap jawaban substantif otomatis ditutup pertanyaan lanjutan yang relevan dengan topik barusan serta ajakan halus klik 👍 / 👎.
+- **Auto-Learn SQL saat Klik 👍:** saat user memberi jempol ke atas (`rating: "up"`), query `SELECT` non-personal yang baru dieksekusi otomatis tersimpan (*upsert*) ke **Memori SQL (`learned_queries`)** (`auto_learned: true`).
+- **Auto-Retry / Self-Correction SQL:** hingga 2x perbaikan otomatis apabila query SQL baru menghasilkan error database.
+- **Hybrid Search RAG:** pencarian dokumen Knowledge Base menggabungkan *vector embedding* + *exact keyword boost* agar kode/singkatan internal (`KBJ`, `HO`, `GRN`, kode PO) selalu akurat.
+- **✨ Generate System Prompt dengan AI (Wajib Dokumen KB):** tombol di menu **📚 Knowledge Base** untuk menyusun draf System Prompt otomatis dari SOP klien — otomatis terkunci (*disabled* / tolak `400`) jika dokumen KB masih kosong agar AI tidak mengarang aturan.
 
 ### Cara 3 — Integrasi Langsung via REST API (Custom UI / Headless)
 Semua endpoint API klien menggunakan header `X-API-Key: <API_KEY_PROJECT_KLIEN>` dan `Content-Type: application/json`:

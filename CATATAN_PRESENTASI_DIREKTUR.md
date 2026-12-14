@@ -47,14 +47,15 @@
 - **Slide 3 (Overview):** Kokpit eksekutif real-time (refresh tiap 5 detik): total klien, jumlah chat, pemakaian token, kecepatan respon, dan kuota bulanan.
 - **Slide 4 (Projek & Klien):** Manajemen multi-klien terisolasi. Soroti badge **🔒 Signed Token Wajib**, **🔄 Sinkronisasi Otak AI (Dev → Staging → Prod)** 1 klik, serta toggle **Blokir Otomatis Kuota Habis (HTTP 429)** per klien (otomatis reset tanggal 1 atau bisa langsung ditambah Admin).
 - **Slide 5 (Kustomisasi Widget):** Ubah warna, judul, welcome message, dan tombol pertanyaan cepat dari Admin → langsung berubah di aplikasi klien tanpa ubah kode klien.
-- **Slide 6 (Knowledge Base & System Prompt):** Bedakan tegas: **System Prompt** = aturan wajib yang dibaca di *setiap* chat; **Knowledge Base** = dokumen SOP/PDF/Word yang dicari saat topik terkait ditanyakan.
-- **Slide 7 (Memori & Latihan AI):** Kunci akurasi 100% untuk angka ERP. Admin ketik pertanyaan → **Generate SQL** → **Test Run** → **Simpan**. *Catatan: prompt baru user sengaja TIDAK auto-save (prinsip Human-in-the-Loop) agar SQL yang salah tidak pernah terkunci di memori.*
+- **Slide 6 (Knowledge Base & System Prompt):** Bedakan tegas: **System Prompt** = aturan wajib yang dibaca di *setiap* chat (kini bisa **✨ Generate otomatis dengan AI**, tapi sengaja dikunci jika belum ada dokumen KB agar AI tidak mengarang); **Knowledge Base** = dokumen SOP/PDF/Word dengan **Hybrid Search RAG** (makna + kata persis).
+- **Slide 7 (Memori & Latihan AI):** Kunci akurasi 100% untuk angka ERP. Admin ketik pertanyaan → **Generate SQL** → **Test Run** → **Simpan**. Dilengkapi **Auto-Retry SQL (2x)** agar AI memperbaiki sendiri jika SQL baru error.
 - **Slide 8 (Feedback User 👍 / 👎):**
-  - **👍 (Positif):** validasi jawaban tepat + metrik kepuasan user.
+  - Setiap jawaban AI kini ditutup **pertanyaan follow-up kontekstual** + **ajakan halus klik 👍/👎**.
+  - **👍 (Auto-Learn SQL):** selain mencatat kepuasan user, klik 👍 **otomatis menyimpan query `SELECT` non-personal** ke Memori SQL agar AI makin pintar sendiri!
   - **👎 (Perlu Perbaikan):** otomatis masuk antrean *Open* di Admin → Admin klik **Latih SQL** → perbaiki → tandai **Selesai**.
 - **Slide 9 (Tampilan User):** Tunjukkan widget asli di pojok layar: ringan, streaming cepat, ada quick prompts, dan tombol 👍/👎 di tiap jawaban.
 - **Slide 10 (Integrasi & API):** Fleksibel untuk 3 jenis klien: **Mode A** Website Publik (0 kode, 1 baris script), **Mode B** ERP/Login (4 baris Signed Token), **Mode C** Custom UI / Mobile / Bot WA via REST API.
-- **Slide 11 (4 Lapis Keamanan):** DB 100% Read-Only, Signed Token HMAC-SHA256 (`401` anti-Inspect Element), RBAC per user, dan privasi 100% lokal.
+- **Slide 11 (4 Lapis Keamanan):** DB 100% Read-Only, Signed Token HMAC-SHA256 (`401` anti-Inspect Element) + dukungan **Backend Proxy** (0 rahasia di browser) + **Allowed Origins** (`403` domain luar), RBAC per user, dan privasi 100% lokal.
 - **Slide 12 (Onboarding & Penutup):** Pasang di klien baru hanya 15–20 menit dari 0 sampai Go-Live. Siap untuk demo live.
 
 ---

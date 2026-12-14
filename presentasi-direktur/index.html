@@ -463,11 +463,11 @@
           <ul class="points" data-anim="3">
             <li class="point">
               <div class="point-icon">🧠</div>
-              <div><strong>System Prompt (Aturan Wajib Tiap Chat)</strong><span>Mengatur kepribadian AI, bahasa, batasan data sensitif, dan aturan bisnis inti perusahaan.</span></div>
+              <div><strong>System Prompt + Generate Otomatis AI</strong><span>Mengatur kepribadian &amp; aturan bisnis. Tersedia tombol <strong>✨ Generate dengan AI</strong> (otomatis terkunci jika dokumen KB masih kosong agar AI tidak mengarang).</span></div>
             </li>
             <li class="point">
               <div class="point-icon emerald">📄</div>
-              <div><strong>Upload Dokumen SOP (.pdf, .docx, .md, .txt)</strong><span>Dokumen otomatis dipecah (chunking) dan diverifikasi AI agar siap menjawab pertanyaan prosedural.</span></div>
+              <div><strong>Upload Dokumen SOP + Hybrid Search RAG</strong><span>Dokumen <code>.pdf</code>/<code>.docx</code>/<code>.md</code> diindeks dengan pencarian gabungan <strong>makna + kata persis</strong> agar kode/singkatan internal selalu akurat.</span></div>
             </li>
             <li class="point">
               <div class="point-icon amber">📥</div>
@@ -524,22 +524,22 @@
               Setiap jawaban AI di widget dilengkapi tombol <strong>👍 (Akurat)</strong> dan <strong>👎 (Kurang Tepat)</strong> agar user ikut menjaga kualitas jawaban.
             </p>
             <ul class="points" data-anim="3">
-              <li class="point">
-                <div class="point-icon emerald">👍</div>
-                <div><strong>Jempol Ke Atas (Positif)</strong><span>Menandakan jawaban AI sudah tepat &amp; membantu — menjadi metrik kepuasan user untuk laporan manajemen.</span></div>
-              </li>
-              <li class="point">
-                <div class="point-icon rose">👎</div>
-                <div><strong>Jempol Ke Bawah (Perlu Perbaikan)</strong><span>Otomatis masuk antrean <em>Open</em> di Admin beserta pertanyaan &amp; jawaban AI yang keliru.</span></div>
-              </li>
+            <li class="point">
+              <div class="point-icon emerald">👍</div>
+              <div><strong>Jempol Ke Atas (Auto-Learn SQL)</strong><span>Selain mencatat kepuasan user, klik <strong>👍</strong> <strong>otomatis menyimpan query <code>SELECT</code> non-personal</strong> ke Memori AI agar makin pintar sendiri!</span></div>
+            </li>
+            <li class="point">
+              <div class="point-icon rose">👎</div>
+              <div><strong>Jempol Ke Bawah (Perlu Perbaikan)</strong><span>Otomatis masuk antrean <em>Open</em> di Admin beserta pertanyaan &amp; jawaban AI yang keliru untuk diperbaiki.</span></div>
+            </li>
             </ul>
           </div>
         </div>
         <div class="flow-row" data-anim="5">
-          <div class="flow-step"><div class="flow-num">1</div><strong>User Klik 👎</strong><div class="card-desc" style="font-size:12px;">Di widget chat saat jawaban terasa kurang tepat.</div></div>
-          <div class="flow-step"><div class="flow-num">2</div><strong>Masuk ke Admin</strong><div class="card-desc" style="font-size:12px;">Tercatat otomatis di menu Feedback User (status Open).</div></div>
-          <div class="flow-step"><div class="flow-num">3</div><strong>Admin Latih SQL</strong><div class="card-desc" style="font-size:12px;">Klik <em>Latih SQL</em> → perbaiki query → simpan ke Memori AI.</div></div>
-          <div class="flow-step"><div class="flow-num">4</div><strong>Tandai Selesai</strong><div class="card-desc" style="font-size:12px;">Pertanyaan berikutnya otomatis dijawab 100% akurat!</div></div>
+          <div class="flow-step"><div class="flow-num">1</div><strong>User Klik 👍 / 👎</strong><div class="card-desc" style="font-size:12px;">AI juga menutup jawaban dengan follow-up proaktif &amp; ajakan feedback.</div></div>
+          <div class="flow-step"><div class="flow-num">2</div><strong>👍 Auto-Learn SQL</strong><div class="card-desc" style="font-size:12px;">Query sukses non-personal langsung tersimpan otomatis ke Memori AI.</div></div>
+          <div class="flow-step"><div class="flow-num">3</div><strong>👎 Masuk Admin</strong><div class="card-desc" style="font-size:12px;">Admin klik <em>Latih SQL</em> → perbaiki query → simpan ke Memori AI.</div></div>
+          <div class="flow-step"><div class="flow-num">4</div><strong>Makin Akurat</strong><div class="card-desc" style="font-size:12px;">Pertanyaan berikutnya dijawab instan &amp; 100% sesuai data live!</div></div>
         </div>
       </div>
     </section>
@@ -618,8 +618,8 @@
             <p class="card-desc">AI hanya diizinkan menjalankan query <code>SELECT</code>. Perintah ubah/hapus data (<code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>) diblokir di gateway dan di level user database.</p>
           </div>
           <div class="card">
-            <div class="card-title">2. Signed User Token (HMAC-SHA256)</div>
-            <p class="card-desc">Identitas &amp; hak akses user ditandatangani di server klien. Jika user mencoba memalsukan role lewat Inspect Element, gateway otomatis menolak dengan <code>401 Unauthorized</code>.</p>
+            <div class="card-title">2. Signed Token (HMAC-SHA256) &amp; Backend Proxy</div>
+            <p class="card-desc">Identitas user ditandatangani di server klien (palsu = <code>401</code>). Mendukung mode <strong>Backend Proxy</strong> agar API Key &amp; Token 0% terlihat di browser, plus <strong>Allowed Origins</strong> (<code>403</code> untuk domain luar).</p>
           </div>
           <div class="card">
             <div class="card-title">3. Hak Akses Mengikuti User Login (RBAC)</div>
