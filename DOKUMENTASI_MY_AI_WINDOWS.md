@@ -139,29 +139,30 @@ Tempelkan 1 baris tag `<script>` sebelum tag penutup `</body>` di halaman aplika
 </script>
 ```
 
-### Cara 2 — Mode Login / ERP dengan Signed User Token (`data-user-token` / HMAC-SHA256) ⭐
+### Cara 2 — Mode Login / ERP dengan 1-Endpoint Session Auth (`data-token-url` / HMAC-SHA256) ⭐
 Untuk aplikasi yang memiliki login & hak akses berbeda per user (seperti ERP, HRIS, Portal Member), aktifkan **`Wajib Signed User Token`** di menu **Projek & Klien → Edit**.
-- Simpan `MYAI_API_KEY` dan `MYAI_SIGNING_SECRET` di `.env` backend klien (**jangan pernah** taruh `Signing Secret` di HTML/JS browser).
-- Backend klien menandatangani identitas user (`user_id`, `user_name`, `user_role`, `permissions`, `exp`) dengan `HMAC-SHA256` (4 baris kode — contoh PHP, CI3, Laravel, Node.js, dan Python tersedia langsung di menu **⚙️ Integrasi & API**):
+- Simpan `MYAI_PROJECT_ID` dan `MYAI_SIGNING_SECRET` di server klien (**jangan pernah** taruh `API Key` atau `Signing Secret` di HTML/JS browser).
+- Backend klien cukup menyediakan **1 endpoint kecil** (mis. `GET /api_chatai`) yang mengecek login user lalu mengembalikan token sesi berumur **5 menit** bertanda tangan `HMAC-SHA256` berisi `project_id`, `user_id`, `user_name`, `user_role`, `permissions`, `exp` (contoh siap salin PHP Native, CI3, Laravel, Node.js, dan Python tersedia di menu **⚙️ Integrasi & API**):
   ```php
   $p = rtrim(strtr(base64_encode(json_encode([
+      'project_id'  => (int) $_ENV['MYAI_PROJECT_ID'],
       'user_id'     => $_SESSION['user_id'],
       'user_name'   => $_SESSION['user_name'],
       'user_role'   => $_SESSION['user_role'],
       'permissions' => $_SESSION['permissions'],
-      'exp'         => time() + 3600,
+      'exp'         => time() + 300, // 5 menit, auto-refresh diam-diam oleh widget.js
   ])), '+/', '-_'), '=');
-  $userToken = $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET']);
+  echo json_encode(['token' => $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET'])]);
   ```
-- Tempel 1 baris `<script>` di layout/footer klien:
+- Tempel **1 baris `<script>`** di layout/footer klien (**0 `API Key` & 0 `Token` di HTML!**):
   ```html
   <script
     src="http://103.152.141.126:8080/widget.js"
-    data-api-key="<?= htmlspecialchars($_ENV['MYAI_API_KEY'], ENT_QUOTES, 'UTF-8') ?>"
-    data-user-token="<?= htmlspecialchars($userToken, ENT_QUOTES, 'UTF-8') ?>"
+    data-token-url="/api_chatai"
     defer>
   </script>
   ```
+- `widget.js` otomatis mengambil token sesi ke memori RAM JS (tanpa me-refresh halaman), mengirim `Authorization: Bearer <token>` pada `/v1/widget/config`, `/v1/chat/stream`, dan `/v1/feedback`, serta memperbarui token otomatis saat mendekati kedaluwarsa.
 - Gateway My AI memverifikasi tanda tangan di server sebelum memproses chat: token palsu/diedit di Inspect Element, kedaluwarsa (`exp`), atau kosong saat mode wajib aktif otomatis ditolak dengan **`401 Unauthorized`**.
 - **Allowed Origins (Domain Whitelist)** & **Blokir Otomatis Kuota Bulanan (`HTTP 429`)** dapat diaktifkan per projek langsung di modal **Edit Klien** (request browser dari domain luar otomatis ditolak **`403 Forbidden`**).
 - **Mode Backend Proxy (Keamanan Maksimal — 0 Rahasia di Browser):** jika klien ingin `API Key`, `User Token`, dan URL server My AI 100% tidak terlihat di HTML maupun Network browser, cukup pasang 1 controller proxy kecil di backend klien lalu panggil widget dengan:
@@ -210,11 +211,12 @@ Semua endpoint API klien menggunakan header `X-API-Key: <API_KEY_PROJECT_KLIEN>`
 
 ### Contoh Integrasi yang Sudah Berjalan di TPD Purchasing
 - **Konfigurasi Staging** (`src/application/config/ai.php`):
-  - `myai_widget_url = 'http://103.152.141.126:8080/widget.js'` *(sementara via Cloudflare Tunnel `https://redhead-ringtones-alien-wines.trycloudflare.com/widget.js` untuk menghindari NAT Loopback di Wi-Fi kantor)*
-  - `myai_api_key` & `myai_signing_secret` untuk Project 4 (`TPD Staging (Read-Only)`) dengan **`Wajib Signed User Token = ON`**.
-  - `render_myai_widget()` di `src/application/helpers/tpd_helper.php` menandatangani konteks user & permissions via HMAC-SHA256 dan hanya mencetak `data-api-key` + `data-user-token` (tanpa atribut role/permissions mentah di HTML).
+  - `myai_widget_url = 'http://103.152.141.126:8080/widget.js'`
+  - `myai_project_id = 4` & `myai_signing_secret` untuk Project 4 (`TPD Staging (Read-Only)`) dengan **`Wajib Signed User Token = ON`**.
+  - `src/application/controllers/api_chatai.php`: endpoint tunggal `/api_chatai.tpd` yang memvalidasi session login + RBAC user (`ms_role_detail / ms_user_role / ms_menu`) lalu mengembalikan token sesi 5 menit bertanda tangan `HMAC-SHA256`.
+  - `render_myai_widget()` di `src/application/helpers/tpd_helper.php` hanya mencetak 1 baris `<script src=".../widget.js" data-token-url=".../api_chatai.tpd" defer></script>` (**0 `API Key` & 0 `Token` di HTML**).
   - Guard `$is_live_env` otomatis mematikan modul AI pada domain produksi (`purchasing.monstera.co`, `tpd-live`, `34.101.163.167`).
-- **Konfigurasi Lokal** (`src/application/config/ai_local.php`, tidak di-commit): meng-override `myai_api_key` & `myai_signing_secret` ke Project 2 (`TPD Lokal`).
+- **Konfigurasi Lokal** (`src/application/config/ai_local.php`, tidak di-commit): meng-override `myai_project_id = 2`, `myai_api_key`, & `myai_signing_secret` ke Project 2 (`TPD Lokal`).
 
 ---
 

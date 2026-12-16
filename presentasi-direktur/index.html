@@ -326,8 +326,8 @@
         <div class="grid-3" data-anim="4" style="gap:14px;">
           <div class="flow-step">
             <div class="flow-num">1</div>
-            <strong>User Bertanya di Aplikasi</strong>
-            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Browser kirim <code>API Key</code>, <code>User Token</code> (stempel HMAC-SHA256 dari backend), &amp; pertanyaan.</div>
+            <strong>User Bertanya (0 Rahasia di HTML)</strong>
+            <div class="card-desc" style="font-size:12.5px;margin-top:4px;">Widget ambil token sesi 5 menit dari <code>/api_chatai</code> ke RAM JS (stempel HMAC-SHA256) lalu kirim <code>Bearer</code> + pertanyaan.</div>
           </div>
           <div class="flow-step">
             <div class="flow-num">2</div>
@@ -592,7 +592,7 @@
             </li>
             <li class="point">
               <div class="point-icon">🔐</div>
-              <div><strong>Mode B: Aplikasi Login / ERP (Signed Token)</strong><span>Contoh kode 4 baris siap salin (PHP, CI3, Laravel, Node.js, Python).</span></div>
+              <div><strong>Mode B: Aplikasi Login / ERP (1-Endpoint <code>data-token-url</code> ⭐)</strong><span>Cukup 1 endpoint <code>/api_chatai</code> + 1 baris <code>&lt;script data-token-url="/api_chatai"&gt;</code> — <strong>0 API Key &amp; 0 Token di HTML</strong>!</span></div>
             </li>
             <li class="point">
               <div class="point-icon amber">⚡</div>
@@ -618,8 +618,8 @@
             <p class="card-desc">AI hanya diizinkan menjalankan query <code>SELECT</code>. Perintah ubah/hapus data (<code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>) diblokir di gateway dan di level user database.</p>
           </div>
           <div class="card">
-            <div class="card-title">2. Signed Token (HMAC-SHA256) &amp; Backend Proxy</div>
-            <p class="card-desc">Identitas user ditandatangani di server klien (palsu = <code>401</code>). Mendukung mode <strong>Backend Proxy</strong> agar API Key &amp; Token 0% terlihat di browser, plus <strong>Allowed Origins</strong> (<code>403</code> untuk domain luar).</p>
+            <div class="card-title">2. 1-Endpoint Session Auth (HMAC-SHA256) &amp; Allowed Origins</div>
+            <p class="card-desc"><strong>0 API Key &amp; 0 Token di HTML.</strong> Widget ambil token 5 menit dari <code>/api_chatai</code> ke RAM JS (auto-refresh tanpa reload halaman). Token palsu = <code>401</code>, domain luar = <code>403</code>, plus opsi Backend Proxy.</p>
           </div>
           <div class="card">
             <div class="card-title">3. Hak Akses Mengikuti User Login (RBAC)</div>
