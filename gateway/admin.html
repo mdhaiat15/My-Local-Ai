@@ -687,9 +687,9 @@
                 </p>
               </div>
               <div style="border:1px solid var(--border);border-left:4px solid #4f46e5;border-radius:10px;padding:12px 14px;background:#f8fafc;">
-                <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Mode B — Aplikasi Login / ERP (Signed User Token)</div>
+                <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Mode B — Aplikasi Login / ERP (1-Endpoint <code>data-token-url</code> ⭐)</div>
                 <p style="font-size:12.5px;color:var(--muted);margin:0;">
-                  Aktifkan <em>Wajib Signed User Token</em>, simpan <code>MYAI_API_KEY</code> &amp; <code>MYAI_SIGNING_SECRET</code> di <code>.env</code> server klien, lalu generate <code>data-user-token</code> (4 baris kode).
+                  Aktifkan <em>Wajib Signed User Token</em>, simpan <code>MYAI_PROJECT_ID</code> &amp; <code>MYAI_SIGNING_SECRET</code> di server klien, buat 1 endpoint kecil (mis. <code>/api_chatai</code>), lalu tempel 1 baris <code>&lt;script data-token-url="/api_chatai"&gt;</code> — <strong>0 API Key &amp; 0 Token di HTML</strong>!
                 </p>
               </div>
             </div>
@@ -2227,19 +2227,23 @@ export default function MyAiWidget({ apiKey }: { apiKey: string }) {
     });
 
     const TOKEN_SNIPPETS = {
-      php_native: `// .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
-$payload = [
+      php_native: `// 1. .env: MYAI_PROJECT_ID=4 | MYAI_SIGNING_SECRET=sec_xxx (RAHASIA di server)
+// 2. Endpoint GET /api_chatai.php (1 file saja, 0 curl!):
+session_start();
+if (empty($_SESSION['user_id'])) { http_response_code(401); exit; }
+$p = rtrim(strtr(base64_encode(json_encode([
+  'project_id'  => (int) $_ENV['MYAI_PROJECT_ID'],
   'user_id'     => $_SESSION['user_id'],
   'user_name'   => $_SESSION['user_name'],
   'user_role'   => $_SESSION['user_role'],   // 'admin' atau 'user'
   'permissions' => $_SESSION['permissions'], // misal 'PO, PR' atau 'all'
-  'exp'         => time() + 3600,
-];
-$p = rtrim(strtr(base64_encode(json_encode($payload)), '+/', '-_'), '=');
-$userToken = $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET']);
+  'exp'         => time() + 300,             // token 5 menit (auto-refresh oleh widget.js)
+])), '+/', '-_'), '=');
+header('Content-Type: application/json');
+echo json_encode(['token' => $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET'])]);
 
-// Tempel di HTML sebelum </body>:
-echo '<script src="${location.origin}/widget.js" data-api-key="' . $_ENV['MYAI_API_KEY'] . '" data-user-token="' . $userToken . '" defer><\\/script>';`,
+// 3. Tempel 1 baris di footer HTML sebelum </body> (0 API Key & 0 Token di HTML!):
+// <script src="${location.origin}/widget.js" data-token-url="/api_chatai.php" defer><\\/script>`,
       ci3: `// 1. application/config/ai.php:
 // $config['myai_widget_url']     = '${location.origin}/widget.js';
 // $config['myai_project_id']     = 4; // ID projek di Admin My AI
@@ -2266,54 +2270,59 @@ class Api_chatai extends CI_Controller {
 
 // 3. Tempel 1 baris di application/views/layout/footer.php (0 API Key & 0 Token di HTML!):
 // <script src="${location.origin}/widget.js" data-token-url="<?= site_url('api_chatai') ?>" defer><\\/script>`,
-      laravel: `// 1. .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
-// 2. Di Controller / View Composer:
-$user = auth()->user();
-$p = rtrim(strtr(base64_encode(json_encode([
-  'user_id'     => $user->id,
-  'user_name'   => $user->name,
-  'user_role'   => $user->role,
-  'permissions' => $user->getPermissionNames()->implode(', '),
-  'exp'         => now()->addHour()->timestamp,
-])), '+/', '-_'), '=');
-$myaiToken = $p . '.' . hash_hmac('sha256', $p, config('services.myai.secret'));
+      laravel: `// 1. .env: MYAI_PROJECT_ID=4 | MYAI_SIGNING_SECRET=sec_xxx
+// 2. Route GET /api-chatai (middleware auth):
+Route::middleware('auth')->get('/api-chatai', function () {
+  $user = auth()->user();
+  $p = rtrim(strtr(base64_encode(json_encode([
+    'project_id'  => (int) env('MYAI_PROJECT_ID'),
+    'user_id'     => $user->id,
+    'user_name'   => $user->name,
+    'user_role'   => $user->role,
+    'permissions' => $user->getPermissionNames()->implode(', '),
+    'exp'         => now()->addMinutes(5)->timestamp,
+  ])), '+/', '-_'), '=');
+  return response()->json(['token' => $p . '.' . hash_hmac('sha256', $p, env('MYAI_SIGNING_SECRET'))]);
+});
 
-// 3. Tempel di Blade layout (resources/views/layouts/app.blade.php, sebelum </body>):
-// <script src="${location.origin}/widget.js" data-api-key="{{ env('MYAI_API_KEY') }}" data-user-token="{{ $myaiToken }}" defer><\\/script>`,
-      nodejs: `// 1. .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
-// 2. Helper di backend Express / Next.js:
+// 3. Tempel 1 baris di Blade layout sebelum </body> (0 API Key & 0 Token di HTML!):
+// <script src="${location.origin}/widget.js" data-token-url="/api-chatai" defer><\\/script>`,
+      nodejs: `// 1. .env: MYAI_PROJECT_ID=4 | MYAI_SIGNING_SECRET=sec_xxx
+// 2. Endpoint GET /api-chatai (Express):
 const crypto = require('crypto');
-function createMyAiToken(user) {
+app.get('/api-chatai', authMiddleware, (req, res) => {
   const p = Buffer.from(JSON.stringify({
-    user_id: user.id,
-    user_name: user.name,
-    user_role: user.role,
-    permissions: user.permissions,
-    exp: Math.floor(Date.now() / 1000) + 3600,
+    project_id: Number(process.env.MYAI_PROJECT_ID),
+    user_id: req.user.id,
+    user_name: req.user.name,
+    user_role: req.user.role,
+    permissions: req.user.permissions,
+    exp: Math.floor(Date.now() / 1000) + 300,
   })).toString('base64url');
   const sig = crypto.createHmac('sha256', process.env.MYAI_SIGNING_SECRET).update(p).digest('hex');
-  return \`\${p}.\${sig}\`;
-}
+  res.json({ token: \`\${p}.\${sig}\` });
+});
 
-// 3. Tempel di template footer (EJS/HTML, sebelum </body>):
-// <script src="${location.origin}/widget.js" data-api-key="<%= process.env.MYAI_API_KEY %>" data-user-token="<%= myaiToken %>" defer><\\/script>`,
+// 3. Tempel 1 baris di template footer sebelum </body> (0 API Key & 0 Token di HTML!):
+// <script src="${location.origin}/widget.js" data-token-url="/api-chatai" defer><\\/script>`,
       python: `import base64, hashlib, hmac, json, os, time
 
-# 1. Helper di backend FastAPI / Django:
-def create_myai_token(user: dict) -> str:
+# 1. Endpoint GET /api-chatai (FastAPI / Django):
+def get_myai_session_token(user: dict) -> dict:
     payload = {
+        "project_id": int(os.environ["MYAI_PROJECT_ID"]),
         "user_id": user["id"],
         "user_name": user["name"],
         "user_role": user["role"],
         "permissions": user.get("permissions", "all"),
-        "exp": int(time.time()) + 3600,
+        "exp": int(time.time()) + 300,
     }
     p = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
     sig = hmac.new(os.environ["MYAI_SIGNING_SECRET"].encode(), p.encode(), hashlib.sha256).hexdigest()
-    return f"{p}.{sig}"
+    return {"token": f"{p}.{sig}"}
 
-# 2. Tempel di template footer (Jinja2/Django, sebelum </body>):
-# <script src="${location.origin}/widget.js" data-api-key="{{ myai_api_key }}" data-user-token="{{ myai_token }}" defer><\\/script>`,
+# 2. Tempel 1 baris di template footer sebelum </body> (0 API Key & 0 Token di HTML!):
+# <script src="${location.origin}/widget.js" data-token-url="/api-chatai" defer><\\/script>`,
     };
 
     const CHAT_API_SNIPPETS = {
