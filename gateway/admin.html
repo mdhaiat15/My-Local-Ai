@@ -2242,27 +2242,30 @@ $userToken = $p . '.' . hash_hmac('sha256', $p, $_ENV['MYAI_SIGNING_SECRET']);
 echo '<script src="${location.origin}/widget.js" data-api-key="' . $_ENV['MYAI_API_KEY'] . '" data-user-token="' . $userToken . '" defer><\\/script>';`,
       ci3: `// 1. application/config/ai.php:
 // $config['myai_widget_url']     = '${location.origin}/widget.js';
-// $config['myai_api_key']        = 'proj_xxx';
-// $config['myai_signing_secret'] = 'sec_xxx';
+// $config['myai_project_id']     = 4; // ID projek di Admin My AI
+// $config['myai_signing_secret'] = 'sec_xxx'; // RAHASIA (tidak pernah tampil di browser)
 
-// 2. application/helpers/myai_helper.php:
-function render_myai_widget() {
-  $ci =& get_instance();
-  if (!$ci->session->userdata('user_id')) return '';
-  $ci->config->load('ai', TRUE, TRUE);
-  $p = rtrim(strtr(base64_encode(json_encode(array(
-    'user_id'     => $ci->session->userdata('user_id'),
-    'user_name'   => $ci->session->userdata('user_fullname'),
-    'user_role'   => $ci->session->userdata('role'),
-    'permissions' => $ci->session->userdata('permissions'),
-    'exp'         => time() + 7200,
-  ))), '+/', '-_'), '=');
-  $token = $p . '.' . hash_hmac('sha256', $p, $ci->config->item('myai_signing_secret', 'ai'));
-  return '<script src="' . $ci->config->item('myai_widget_url', 'ai') . '" data-api-key="' . $ci->config->item('myai_api_key', 'ai') . '" data-user-token="' . $token . '" defer><\\/script>';
+// 2. application/controllers/Api_chatai.php (1 endpoint saja, 0 curl!):
+class Api_chatai extends CI_Controller {
+  public function index() {
+    if (!$this->session->userdata('user_id')) show_error('Unauthorized', 401);
+    $this->config->load('ai', TRUE, TRUE);
+    $p = rtrim(strtr(base64_encode(json_encode(array(
+      'project_id'  => (int) $this->config->item('myai_project_id', 'ai'),
+      'user_id'     => $this->session->userdata('user_id'),
+      'user_name'   => $this->session->userdata('user_fullname'),
+      'user_role'   => $this->session->userdata('role'),
+      'permissions' => $this->session->userdata('permissions'),
+      'exp'         => time() + 300, // token sesi 5 menit (auto-refresh oleh widget.js)
+    ))), '+/', '-_'), '=');
+    $token = $p . '.' . hash_hmac('sha256', $p, $this->config->item('myai_signing_secret', 'ai'));
+    header('Content-Type: application/json');
+    echo json_encode(array('token' => $token));
+  }
 }
 
-// 3. Tempel 1 baris di application/views/layout/footer.php (sebelum </body>):
-// <?php if (function_exists('render_myai_widget')) echo render_myai_widget(); ?>`,
+// 3. Tempel 1 baris di application/views/layout/footer.php (0 API Key & 0 Token di HTML!):
+// <script src="${location.origin}/widget.js" data-token-url="<?= site_url('api_chatai') ?>" defer><\\/script>`,
       laravel: `// 1. .env: MYAI_API_KEY=proj_xxx | MYAI_SIGNING_SECRET=sec_xxx
 // 2. Di Controller / View Composer:
 $user = auth()->user();

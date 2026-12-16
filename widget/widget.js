@@ -6,8 +6,31 @@
   const chatUrl = (scriptEl && scriptEl.dataset.chatUrl) || `${apiBase}/v1/chat`;
   const configUrl = (scriptEl && scriptEl.dataset.configUrl) || `${apiBase}/v1/widget/config`;
   const feedbackUrl = (scriptEl && scriptEl.dataset.feedbackUrl) || `${apiBase}/v1/feedback`;
-  const apiKey = (scriptEl && scriptEl.dataset.apiKey) || (scriptEl && scriptEl.dataset.chatUrl ? "" : "demo-key-123");
+  const tokenUrl = (scriptEl && scriptEl.dataset.tokenUrl) || "";
+  const apiKey = (scriptEl && scriptEl.dataset.apiKey) || (scriptEl && (scriptEl.dataset.chatUrl || tokenUrl) ? "" : "demo-key-123");
   const userToken = (scriptEl && scriptEl.dataset.userToken) || "";
+  let sessionToken = "";
+  let sessionTokenFetchedAt = 0;
+
+  async function getAuthHeaders(forceRefresh = false) {
+    const h = {};
+    if (apiKey) h["X-API-Key"] = apiKey;
+    if (tokenUrl) {
+      const stale = !sessionToken || (Date.now() - sessionTokenFetchedAt > 240000);
+      if (forceRefresh || stale) {
+        const tr = await fetch(tokenUrl, { credentials: "same-origin", cache: "no-store" });
+        if (tr.ok) {
+          const td = await tr.json().catch(() => ({}));
+          if (td && td.token) {
+            sessionToken = td.token;
+            sessionTokenFetchedAt = Date.now();
+          }
+        }
+      }
+      if (sessionToken) h["Authorization"] = `Bearer ${sessionToken}`;
+    }
+    return h;
+  }
   const userContext = (!userToken && scriptEl && (scriptEl.dataset.userId || scriptEl.dataset.userName || scriptEl.dataset.userRole || scriptEl.dataset.userPermissions))
     ? {
         user_id: scriptEl.dataset.userId || "",
@@ -1141,7 +1164,7 @@
     };
     meta.appendChild(cbtn);
 
-    if ((apiKey || (scriptEl && scriptEl.dataset.feedbackUrl)) && questionText) {
+    if ((apiKey || tokenUrl || (scriptEl && scriptEl.dataset.feedbackUrl)) && questionText) {
       ["up", "down"].forEach((rating) => {
         const fb = document.createElement("button");
         fb.type = "button";
@@ -1151,9 +1174,10 @@
         fb.onclick = async () => {
           fb.disabled = true;
           try {
+            const authH = await getAuthHeaders();
             await fetch(feedbackUrl, {
               method: "POST",
-              headers: apiKey ? { "Content-Type": "application/json", "X-API-Key": apiKey } : { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...authH },
               body: JSON.stringify({ question: questionText, reply: rawText, rating }),
             });
             fb.textContent = rating === "up" ? "👍 Makasih" : "👎 Tercatat";
@@ -1247,22 +1271,23 @@
     let meta = null;
 
     try {
-      const headers = { "Content-Type": "application/json" };
-      if (apiKey) headers["X-API-Key"] = apiKey;
+      const authH = await getAuthHeaders();
+      const headers = { "Content-Type": "application/json", ...authH };
 
       const useStream = chatUrl.endsWith("/v1/chat") || /stream/i.test(chatUrl) || Boolean(scriptEl && scriptEl.dataset.chatUrl);
       const targetUrl = chatUrl.endsWith("/v1/chat") ? `${apiBase}/v1/chat/stream` : chatUrl;
-      const res = await fetch(targetUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(
-          userToken
-            ? { messages: history.slice(-10), user_token: userToken }
-            : userContext
-              ? { messages: history.slice(-10), user_context: userContext }
-              : { messages: history.slice(-10) }
-        ),
-      });
+      const reqBody = JSON.stringify(
+        userToken
+          ? { messages: history.slice(-10), user_token: userToken }
+          : userContext
+            ? { messages: history.slice(-10), user_context: userContext }
+            : { messages: history.slice(-10) }
+      );
+      let res = await fetch(targetUrl, { method: "POST", headers, body: reqBody });
+      if (res.status === 401 && tokenUrl) {
+        const refreshedH = await getAuthHeaders(true);
+        res = await fetch(targetUrl, { method: "POST", headers: { "Content-Type": "application/json", ...refreshedH }, body: reqBody });
+      }
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -1366,8 +1391,9 @@
   loadHistory();
   renderChat();
 
-  if (apiKey) {
-    fetch(configUrl, { headers: apiKey ? { "X-API-Key": apiKey } : {} })
+  if (apiKey || tokenUrl) {
+    getAuthHeaders()
+      .then((authH) => fetch(configUrl, { headers: authH }))
       .then((r) => (r.ok ? r.json() : null))
       .then((remoteCfg) => {
         if (remoteCfg) {

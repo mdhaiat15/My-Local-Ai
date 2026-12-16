@@ -339,6 +339,8 @@ def _verify_user_token(token: str, secret: str) -> dict:
 def _resolve_user_context(project: dict, payload: ChatRequest) -> dict | None:
     if payload.user_token:
         return _verify_user_token(payload.user_token, project.get("signing_secret") or "")
+    if project.get("_verified_user_ctx"):
+        return project["_verified_user_ctx"]
     if int(project.get("require_signed_user") or 0) == 1:
         raise HTTPException(status_code=401, detail="Signed user token (data-user-token) is required")
     return payload.user_context
@@ -519,18 +521,42 @@ def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
 def get_project_by_key(
     request: Request,
     x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> dict:
-    if not x_api_key:
-        raise HTTPException(status_code=401, detail="Missing X-API-Key header")
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM projects WHERE api_key = %s AND is_active = 1",
-                (x_api_key,),
-            )
-            project = cur.fetchone()
-    if not project:
-        raise HTTPException(status_code=401, detail="Invalid or inactive project API key")
+    project = None
+    verified_ctx = None
+    if x_api_key:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM projects WHERE api_key = %s AND is_active = 1",
+                    (x_api_key,),
+                )
+                project = cur.fetchone()
+        if not project:
+            raise HTTPException(status_code=401, detail="Invalid or inactive project API key")
+    elif authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+        parts = token.split(".")
+        if len(parts) != 2:
+            raise HTTPException(status_code=401, detail="Invalid Bearer token format")
+        try:
+            pad = "=" * (-len(parts[0]) % 4)
+            raw_payload = json.loads(base64.urlsafe_b64decode(parts[0] + pad).decode("utf-8"))
+            pid = int(raw_payload.get("project_id"))
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Invalid project_id in Bearer token") from exc
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM projects WHERE id = %s AND is_active = 1", (pid,))
+                project = cur.fetchone()
+        if not project:
+            raise HTTPException(status_code=401, detail="Invalid or inactive project")
+        verified_ctx = _verify_user_token(token, project.get("signing_secret") or "")
+        project = dict(project)
+        project["_verified_user_ctx"] = verified_ctx
+    else:
+        raise HTTPException(status_code=401, detail="Missing X-API-Key or Authorization Bearer token")
     raw_origins = (project.get("allowed_origins") or "").strip()
     if raw_origins:
         req_origin = (request.headers.get("origin") or "").strip().rstrip("/").lower()
