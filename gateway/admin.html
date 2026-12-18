@@ -159,6 +159,19 @@
     tbody tr:hover { background: #f8fafc; }
     tbody tr:last-child td { border-bottom: none; }
     code { background: #f1f5f9; padding: 3px 7px; border-radius: 6px; font-size: 12px; color: #334155; white-space: nowrap; }
+    .sql-table { table-layout: fixed; width: 100%; min-width: 680px; }
+    .sql-code-cell {
+      display: block; white-space: normal; word-break: break-word; overflow-wrap: anywhere;
+      background: #f8fafc; border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 9px; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+      line-height: 1.45; color: #334155; max-height: 62px; overflow: hidden;
+    }
+    .hits-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 30px; height: 24px; padding: 0 8px; border-radius: 999px;
+      background: #eef2ff; color: var(--accent); font-size: 12px; font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
     .copy-chip { cursor: pointer; transition: background 0.12s, color 0.12s; }
     .copy-chip:hover { background: #e0e7ff; color: var(--accent); }
     .pill {
@@ -527,15 +540,18 @@
           </div>
 
           <div class="card">
-            <h2 style="margin:0 0 10px;font-size:15px;">Daftar Memori SQL Tersimpan (<span id="m-lq-count">0</span>)</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+              <h2 style="margin:0;font-size:15px;">Daftar Memori SQL Tersimpan (<span id="m-lq-count">0</span>)</h2>
+              <input id="m-lq-search" type="search" placeholder="Cari pertanyaan atau SQL..." style="width:260px;max-width:100%;" />
+            </div>
             <div class="table-wrap">
-              <table>
+              <table class="sql-table">
                 <thead>
                   <tr>
-                    <th>Pertanyaan</th>
-                    <th>SQL Query</th>
-                    <th>Hits</th>
-                    <th style="text-align:right;">Aksi</th>
+                    <th style="width:28%;">Pertanyaan</th>
+                    <th style="width:48%;">SQL Query</th>
+                    <th style="width:76px;text-align:center;">Hits</th>
+                    <th style="width:140px;text-align:right;">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="m-lq-tbody"></tbody>
@@ -1340,23 +1356,34 @@
       }
     }
 
+    function renderMemoryTable() {
+      const kw = (document.getElementById("m-lq-search")?.value || "").trim().toLowerCase();
+      const lqs = kw
+        ? currentMemoryQueries.filter((q) => (q.question || "").toLowerCase().includes(kw) || (q.sql_query || "").toLowerCase().includes(kw))
+        : currentMemoryQueries;
+      document.getElementById("m-lq-count").textContent = kw ? `${lqs.length} / ${currentMemoryQueries.length}` : currentMemoryQueries.length;
+      document.getElementById("m-lq-tbody").innerHTML = lqs.length
+        ? lqs.map((q) => `
+            <tr>
+              <td style="word-break:break-word;overflow-wrap:anywhere;"><strong>${esc(q.question)}</strong></td>
+              <td><code class="sql-code-cell" title="${esc(q.sql_query)}">${esc(q.sql_query)}</code></td>
+              <td style="text-align:center;"><span class="hits-badge">${Number(q.hit_count)}</span></td>
+              <td style="text-align:right;white-space:nowrap;">
+                <div style="display:inline-flex;gap:6px;align-items:center;">
+                  <button class="btn btn-sm btn-ghost" data-lq-edit="${q.id}">Edit</button>
+                  <button class="btn btn-sm btn-danger" data-lq-del="${q.id}">Hapus</button>
+                </div>
+              </td>
+            </tr>`).join("")
+        : `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:24px;">${kw ? "Tidak ada memori SQL yang cocok dengan pencarian." : "Belum ada memori SQL untuk projek ini."}</td></tr>`;
+    }
+    document.getElementById("m-lq-search")?.addEventListener("input", renderMemoryTable);
+
     async function loadMemoryData(pid) {
       if (!pid) return;
       const lqs = await api(`/admin/projects/${pid}/learned-queries`);
       currentMemoryQueries = lqs;
-      document.getElementById("m-lq-count").textContent = lqs.length;
-      document.getElementById("m-lq-tbody").innerHTML = lqs.length
-        ? lqs.map((q) => `
-            <tr>
-              <td style="max-width:260px;"><strong>${esc(q.question)}</strong></td>
-              <td style="max-width:340px;"><code style="font-size:11px;word-break:break-all;">${esc(q.sql_query.slice(0, 140))}${q.sql_query.length > 140 ? "..." : ""}</code></td>
-              <td>${Number(q.hit_count)}</td>
-              <td style="text-align:right;white-space:nowrap;">
-                <button class="btn btn-sm btn-ghost" data-lq-edit="${q.id}">Edit</button>
-                <button class="btn btn-sm btn-ghost" style="color:var(--danger);" data-lq-del="${q.id}">Hapus</button>
-              </td>
-            </tr>`).join("")
-        : '<tr><td colspan="4" style="color:var(--muted);">Belum ada memori SQL untuk projek ini.</td></tr>';
+      renderMemoryTable();
     }
 
     function renderFeedbackTable() {
